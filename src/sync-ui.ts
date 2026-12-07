@@ -85,7 +85,12 @@ export class SyncUI {
           <label for="sync-link">Copy this link${phone ? ' (press and hold)' : ' (Ctrl+C)'}:</label>
           <textarea id="sync-link" rows="3" readonly>${esc(link)}</textarea>
         </div>
-        <p class="muted small">The link holds your progress. Send it only to yourself.</p>`;
+        <p class="muted small">The link holds your progress. Send it only to yourself.</p>
+        ${
+          transfer.isLocalCopy()
+            ? `<p class="tip">This is the test copy on this computer. The link opens the live site (${esc(transfer.LIVE_URL)}), which keeps its own progress. Use the live site on this computer too, so both devices share one copy.</p>`
+            : ''
+        }`;
 
     this.show(`
       <section>

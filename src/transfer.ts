@@ -17,6 +17,18 @@ const MINUTE = 60_000;
 const REMOVED = 255;
 const PREFIX = '#sync=';
 
+/** The live site. Links made on a test copy (localhost) point here, so other devices can open them. */
+export const LIVE_URL = 'https://kendramoss.github.io/open-point/';
+
+/** True when this page is a test copy running on this computer, not the live site. */
+export function isLocalCopy(): boolean {
+  return /^(localhost|127\.0\.0\.1|\[::1\]|.+\.localhost)$/.test(location.hostname);
+}
+
+function siteUrl(): string {
+  return isLocalCopy() ? LIVE_URL : `${location.origin}${location.pathname}`;
+}
+
 /** Short id for a position, the same on every device. FNV-1a, 32 bits. */
 function hash(s: string): number {
   let h = 0x811c9dc5;
@@ -56,7 +68,7 @@ export async function makeLink(): Promise<Summary> {
   }
   for (const [rep, bytes] of Object.entries(packed)) payload.s[rep] = b64(new Uint8Array(bytes));
   const data = b64(await squeeze(new TextEncoder().encode(JSON.stringify(payload)), 'compress'));
-  return { positions, link: `${location.origin}${location.pathname}${PREFIX}${data}` };
+  return { positions, link: `${siteUrl()}${PREFIX}${data}` };
 }
 
 /**
