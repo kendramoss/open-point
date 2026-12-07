@@ -42,6 +42,8 @@ export interface GameInfo {
   date?: string;
   url?: string;
   timeClass?: string;
+  end?: number; // when the game ended (ms), for sorting
+  source?: 'chesscom' | 'pasted';
 }
 
 export interface Review {
@@ -107,6 +109,8 @@ export function parseGame(pgn: string, extra: Partial<GameInfo> = {}): GameInfo 
     result: h.Result ?? '*',
     date: h.Date?.replace(/\./g, '-'),
     url: h.Link,
+    end: Date.parse(h.Date?.replace(/\./g, '-') ?? '') || Date.now(),
+    source: 'pasted',
     ...extra,
   };
 }
@@ -135,12 +139,78 @@ async function chessCom<T>(url: string, username: string): Promise<T> {
 }
 
 const fromChessCom = (g: ChessComGame) =>
-  parseGame(g.pgn!, { url: g.url, timeClass: g.time_class, date: new Date(g.end_time * 1000).toLocaleDateString() });
+  parseGame(g.pgn!, {
+    url: g.url,
+    timeClass: g.time_class,
+    date: new Date(g.end_time * 1000).toLocaleDateString(),
+    end: g.end_time * 1000,
+    source: 'chesscom',
+  });
 
 async function archivesOf(username: string): Promise<string[]> {
   const user = encodeURIComponent(username.trim().toLowerCase());
   const { archives } = await chessCom<{ archives: string[] }>(`https://api.chess.com/pub/player/${user}/games/archives`, username);
   return archives;
+}
+
+// ---------- your game library (kept on this device) ----------
+
+const LIBRARY = 'open-point:games';
+const CHECKED = 'open-point:games-checked';
+const MAX_GAMES = 200;
+
+/** Every game you loaded or pasted, newest first. */
+export function library(): GameInfo[] {
+  try {
+    return JSON.parse(localStorage.getItem(LIBRARY) ?? '[]');
+  } catch {
+    return [];
+  }
+}
+
+/** Adds games (skipping ones already there). Returns how many were new. */
+export function addToLibrary(games: GameInfo[]): number {
+  const all = library();
+  const known = new Set(all.map((g) => g.id));
+  const fresh = games.filter((g) => !known.has(g.id));
+  const next = [...fresh, ...all].sort((a, b) => (b.end ?? 0) - (a.end ?? 0)).slice(0, MAX_GAMES);
+  try {
+    localStorage.setItem(LIBRARY, JSON.stringify(next));
+  } catch {
+    /* storage full: keep what fits */
+  }
+  return fresh.length;
+}
+
+export const lastChecked = () => Number(localStorage.getItem(CHECKED) ?? 0);
+
+/**
+ * Asks Chess.com only for games newer than the ones already kept: the latest
+ * month (two if you have none yet). Returns how many new games were added.
+ */
+export async function checkNewGames(username: string): Promise<number> {
+  const haveAny = library().some((g) => g.source === 'chesscom');
+  const months = (await archivesOf(username)).slice(haveAny ? -1 : -2);
+  const games: GameInfo[] = [];
+  for (const m of months) {
+    const { games: list } = await chessCom<{ games: ChessComGame[] }>(m, username);
+    for (const g of list.filter((x) => x.rules === 'chess' && x.pgn)) {
+      try {
+        games.push(fromChessCom(g));
+      } catch {
+        /* skip a game that won't read */
+      }
+    }
+  }
+  localStorage.setItem(CHECKED, String(Date.now()));
+  return addToLibrary(games);
+}
+
+/** Forgets the Chess.com games kept for another username. */
+export function clearChessCom() {
+  const kept = library().filter((g) => g.source !== 'chesscom');
+  localStorage.setItem(LIBRARY, JSON.stringify(kept));
+  localStorage.removeItem(CHECKED);
 }
 
 /** Your latest Chess.com games, newest first (last two months). */

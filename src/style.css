@@ -385,3 +385,26 @@ section > button.primary[data-s=scan] { margin: 2px 0 12px; }
 @media (max-width: 600px) {
   .tabs button { padding: 8px 7px; }
 }
+
+.cc-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.cc-line form { flex: 1; }
+.cc-line > button, .mistake-nav button, .grade-counts button {
+  border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius); padding: 6px 10px; font-size: 13px;
+}
+.cc-note { margin: 4px 0 8px; }
+.grade-counts button.g { border-radius: 999px; padding: 4px 10px; font-size: 12px; border: 1px solid transparent; }
+.grade-counts button.g[aria-pressed='true'] { border-color: currentColor; }
+.g-zero { background: #f2f0ec; color: #9b948b; }
+.grade-counts button.g-zero { cursor: default; }
+.review-title { display: flex; align-items: center; gap: 8px; margin-bottom: 0; }
+.review-title .outcome { font-size: 15px; }
+.review-sub { margin: 2px 0 8px; }
+.mistake-nav { margin: 0 0 8px; }
+.mistake-nav button:disabled { opacity: 0.45; cursor: default; }
+
+/* the verdict and mistake buttons stay at the top of the panel while you step through */
+.review-now { background: var(--surface); }
+@media (min-width: 601px) {
+  .review-now { position: sticky; top: -16px; z-index: 2; padding-top: 8px; margin-top: -8px; box-shadow: 0 6px 6px -6px rgba(0,0,0,.12); }
+}
+.review-moves .move { scroll-margin: 12px 0; }

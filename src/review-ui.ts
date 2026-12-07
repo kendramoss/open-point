@@ -4,7 +4,11 @@
 import type { Game } from './game.ts';
 import type { Square } from 'chess.js';
 import {
-  chessComGames,
+  library,
+  addToLibrary,
+  checkNewGames,
+  clearChessCom,
+  lastChecked,
   chessComGame,
   chessComGameId,
   parseGame,
@@ -15,6 +19,7 @@ import {
   gradeTry,
   GRADE_NAME,
   type GameInfo,
+  type Grade,
   type Review,
   type MoveReview,
 } from './review.ts';
@@ -29,6 +34,15 @@ interface Host {
 }
 
 const USER_KEY = 'open-point:chesscom';
+const RECHECK = 5 * 60 * 1000; // look for new Chess.com games at most this often
+
+function agoText(t: number) {
+  const s = Math.round((Date.now() - t) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(t).toLocaleDateString();
+}
 
 function esc(s: string) {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -38,9 +52,6 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 const moveNo = (m: MoveReview) => `${Math.ceil(m.ply / 2)}${m.color === 'w' ? '.' : '…'}`;
 
 export class ReviewUI {
-  private games: GameInfo[] = [];
-  private listError = '';
-  private loading = false;
   private current: GameInfo | null = null;
   private side: 'white' | 'black' = 'white';
   private result: Review | null = null;
@@ -49,6 +60,7 @@ export class ReviewUI {
   private gameSans: string[] = []; // the game's moves, kept so your own tries never lose it
   private tryKey = ''; // the try being graded, so an old answer can't overwrite a newer one
   private tryText = '';
+  private shownGrades = new Set<Grade>(['blunder', 'mistake']); // which of your errors are listed
 
   constructor(
     private root: HTMLElement,
@@ -63,79 +75,120 @@ export class ReviewUI {
   show() {
     if (this.current) this.renderReview();
     else this.renderList();
+    this.checkForNew(); // only asks Chess.com if it hasn't in the last few minutes
   }
 
   // ---------- game list ----------
 
+  private checking = false;
+  private checkNote = '';
+  private editingUser = false;
+
+  private outcome(g: GameInfo, me: 'white' | 'black') {
+    const won = (g.result === '1-0' && me === 'white') || (g.result === '0-1' && me === 'black');
+    return g.result === '1/2-1/2' ? 'Draw' : g.result === '*' ? '' : won ? 'Win' : 'Loss';
+  }
+
+  /** Looks for new Chess.com games in the background, at most every few minutes. */
+  private async checkForNew(force = false) {
+    if (this.checking || (!force && Date.now() - lastChecked() < RECHECK)) return;
+    this.checking = true;
+    this.checkNote = 'Checking Chess.com for new games…';
+    if (!this.current) this.renderList();
+    try {
+      const n = await checkNewGames(this.user);
+      this.checkNote = n ? `${n} new ${n === 1 ? 'game' : 'games'} from Chess.com.` : 'No new games on Chess.com.';
+    } catch (x) {
+      // Short here: the full advice shows if you paste a link.
+      this.checkNote = (x as Error).message.startsWith('Could not reach')
+        ? "Couldn't reach Chess.com (some Wi-Fi blocks chess sites). You can paste a game below."
+        : (x as Error).message;
+    }
+    this.checking = false;
+    if (!this.current) this.renderList();
+  }
+
   private renderList() {
-    const rows = this.games
+    const games = library();
+    const rows = games
       .map((g) => {
         const me = this.sideOf(g);
         const opp = me === 'white' ? g.black : g.white;
         const oppElo = me === 'white' ? g.blackElo : g.whiteElo;
-        const won = (g.result === '1-0' && me === 'white') || (g.result === '0-1' && me === 'black');
-        const outcome = g.result === '1/2-1/2' ? 'Draw' : won ? 'Win' : g.result === '*' ? '' : 'Loss';
+        const outcome = this.outcome(g, me);
         const done = cached(g.id);
         return `
           <button class="game-row" data-game="${g.id}">
             <span class="game-main">
               <b>vs ${esc(opp)}</b>${oppElo ? ` <span class="muted">(${esc(oppElo)})</span>` : ''}
-              <span class="muted small">${[me === 'white' ? 'as White' : 'as Black', g.timeClass, g.date].filter(Boolean).map((x) => esc(x!)).join(' · ')}</span>
+              <span class="muted small">${[me === 'white' ? 'as White' : 'as Black', g.timeClass ?? (g.source === 'pasted' ? 'pasted' : ''), g.date].filter(Boolean).map((x) => esc(x!)).join(' · ')}</span>
             </span>
             <span class="outcome outcome-${outcome.toLowerCase()}">${outcome}</span>
-            <span class="game-acc">${done ? `${done.accuracy[me === 'white' ? 'w' : 'b']}%` : 'Review'}</span>
+            <span class="game-acc${done ? '' : ' muted'}">${done ? `${done.accuracy[me === 'white' ? 'w' : 'b']}%` : 'Review'}</span>
           </button>`;
       })
       .join('');
+    const ago = lastChecked() ? `Checked ${agoText(lastChecked())}.` : '';
     this.root.innerHTML = `
-      <form class="paste" data-r="user">
-        <label for="cc-user">Chess.com username</label>
-        <div class="row tight">
-          <input id="cc-user" value="${esc(this.user)}" autocomplete="off" spellcheck="false" />
-          <button type="submit" class="primary">${this.loading ? 'Loading…' : 'Load games'}</button>
-        </div>
-      </form>
-      ${this.listError ? `<p class="paste-error">${esc(this.listError)}</p>` : ''}
-      <div class="game-list">${rows}</div>
-      <details class="other-way" ${this.games.length ? '' : 'open'}>
+      <div class="cc-line">
+        ${
+          this.editingUser
+            ? `<form class="row tight" data-r="user">
+                 <input id="cc-user" value="${esc(this.user)}" autocomplete="off" spellcheck="false" aria-label="Chess.com username" />
+                 <button type="submit" class="primary">Save</button>
+               </form>`
+            : `<span>Chess.com: <b>${esc(this.user)}</b> <button class="link" data-r="edit">Change</button></span>
+               <button data-r="check" ${this.checking ? 'disabled' : ''}>${this.checking ? 'Checking…' : 'Check for new games'}</button>`
+        }
+      </div>
+      <p class="muted small cc-note">${esc(this.checkNote || ago)}</p>
+      ${games.length ? `<div class="game-list">${rows}</div>` : '<p class="muted">No games yet. They appear here once Chess.com is reached, or when you paste one.</p>'}
+      <details class="other-way" ${games.length ? '' : 'open'}>
         <summary>Paste a game link or PGN</summary>
         <textarea id="review-pgn" rows="5" placeholder="A Chess.com game link, or the PGN (on Chess.com: open the game, press Share, then PGN, then Copy)."></textarea>
         <p class="paste-error pgn-error" hidden></p>
         <button class="primary" data-r="pgn">Review</button>
       </details>`;
 
-    this.root.querySelector<HTMLFormElement>('[data-r=user]')!.onsubmit = async (e) => {
-      e.preventDefault();
-      const name = this.root.querySelector<HTMLInputElement>('#cc-user')!.value.trim();
-      if (!name || this.loading) return;
-      localStorage.setItem(USER_KEY, name);
-      this.loading = true;
-      this.listError = '';
-      this.renderList();
-      try {
-        this.games = await chessComGames(name);
-        if (!this.games.length) this.listError = 'No games in the last two months.';
-      } catch (x) {
-        this.listError = (x as Error).message;
-      }
-      this.loading = false;
-      this.renderList();
-    };
+    const edit = this.root.querySelector<HTMLElement>('[data-r=edit]');
+    if (edit)
+      edit.onclick = () => {
+        this.editingUser = true;
+        this.renderList();
+        this.root.querySelector<HTMLInputElement>('#cc-user')!.focus();
+      };
+    const form = this.root.querySelector<HTMLFormElement>('[data-r=user]');
+    if (form)
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        const name = this.root.querySelector<HTMLInputElement>('#cc-user')!.value.trim();
+        this.editingUser = false;
+        if (name && name.toLowerCase() !== this.user.toLowerCase()) {
+          localStorage.setItem(USER_KEY, name);
+          clearChessCom(); // another player's games: start fresh
+          this.checkForNew(true);
+        }
+        this.renderList();
+      };
+    const check = this.root.querySelector<HTMLElement>('[data-r=check]');
+    if (check) check.onclick = () => this.checkForNew(true);
     for (const b of this.root.querySelectorAll<HTMLElement>('[data-game]'))
-      b.onclick = () => this.open(this.games.find((g) => g.id === b.dataset.game)!);
+      b.onclick = () => this.open(library().find((g) => g.id === b.dataset.game)!);
     this.root.querySelector<HTMLElement>('[data-r=pgn]')!.onclick = async (e) => {
       const btn = e.currentTarget as HTMLButtonElement;
       const text = this.root.querySelector<HTMLTextAreaElement>('#review-pgn')!.value;
       const err = this.root.querySelector<HTMLElement>('.pgn-error')!;
       err.hidden = true;
       try {
+        let g: GameInfo;
         if (chessComGameId(text) && !text.includes('[Event')) {
           // A link: fetch the game from your Chess.com history.
           btn.disabled = true;
           btn.textContent = 'Finding the game…';
-          const name = this.root.querySelector<HTMLInputElement>('#cc-user')!.value.trim() || this.user;
-          this.open(await chessComGame(text, name));
-        } else this.open(parseGame(text));
+          g = await chessComGame(text, this.user);
+        } else g = parseGame(text);
+        addToLibrary([g]); // kept in Your games, so you can come back to it
+        this.open(g);
       } catch (x) {
         err.textContent = (x as Error).message;
         err.hidden = false;
@@ -162,9 +215,10 @@ export class ReviewUI {
     this.gameSans = this.host.game.line.map((p) => p.san);
     this.host.game.goTo(0);
     this.host.setOrientation(this.side);
+    this.shownGrades = new Set(['blunder', 'mistake']);
     this.host.render();
     this.renderReview();
-    if (this.result) return;
+    if (this.result) return this.goToFirstError();
     const id = ++this.runId;
     this.progress = { done: 0, total: 0 };
     const r = await review(
@@ -183,7 +237,37 @@ export class ReviewUI {
     if (id !== this.runId || !r) return;
     this.result = r;
     this.renderReview();
-    this.sync();
+    this.goToFirstError();
+  }
+
+  /** Your errors in the game, in order (blunders, mistakes and inaccuracies). */
+  private errors(): MoveReview[] {
+    const me = this.side === 'white' ? 'w' : 'b';
+    return this.result?.moves.filter((m) => m.color === me && ['blunder', 'mistake', 'inaccuracy'].includes(m.grade)) ?? [];
+  }
+
+  /** Opens the review on your first real mistake (or inaccuracy), shown just before you played it. */
+  private goToFirstError() {
+    const errs = this.errors();
+    const first = errs.find((m) => m.grade !== 'inaccuracy') ?? errs[0];
+    this.host.game.goTo(first ? first.ply - 1 : 0);
+    this.host.render();
+  }
+
+  /** Jumps to the previous or next of your errors from where the board is. */
+  private jump(dir: 1 | -1) {
+    const at = this.host.game.cursor;
+    const errs = this.errors();
+    const target = dir > 0 ? errs.find((m) => m.ply - 1 > at) : [...errs].reverse().find((m) => m.ply - 1 < at);
+    if (!target) return;
+    this.host.game.goTo(target.ply - 1);
+    this.host.render();
+    this.boardIntoView();
+  }
+
+  /** On a phone the board is above the panel: bring it into view after jumping. */
+  private boardIntoView() {
+    if (matchMedia('(max-width: 600px)').matches) document.querySelector('.board-col')!.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
   private back() {
@@ -201,7 +285,12 @@ export class ReviewUI {
     const r = this.result;
     const mine = r?.moves.filter((m) => m.color === me) ?? [];
     const count = (grade: string) => mine.filter((m) => m.grade === grade).length;
-    const key = mine.filter((m) => m.grade === 'blunder' || m.grade === 'mistake');
+    const key = mine.filter((m) => this.shownGrades.has(m.grade));
+    const outcome = this.outcome(g, this.side);
+    const chip = (grade: Grade, one: string, many: string) => {
+      const n = count(grade);
+      return `<button class="g g-${n ? grade : 'zero'}" data-grade="${grade}" aria-pressed="${this.shownGrades.has(grade)}" ${n ? '' : 'disabled'}>${plural(n, one, many)}</button>`;
+    };
     const note = repertoireNote(g, this.side);
 
     const summary = r
@@ -211,14 +300,14 @@ export class ReviewUI {
           <div class="acc"><span class="acc-num muted">${r.accuracy[me === 'w' ? 'b' : 'w']}%</span><span class="muted small">${esc(opp)}</span></div>
         </div>
         <div class="grade-counts">
-          <span class="g g-blunder">${plural(count('blunder'), 'blunder', 'blunders')}</span>
-          <span class="g g-mistake">${plural(count('mistake'), 'mistake', 'mistakes')}</span>
-          <span class="g g-inaccuracy">${plural(count('inaccuracy'), 'inaccuracy', 'inaccuracies')}</span>
+          ${chip('blunder', 'blunder', 'blunders')}
+          ${chip('mistake', 'mistake', 'mistakes')}
+          ${chip('inaccuracy', 'inaccuracy', 'inaccuracies')}
         </div>
         ${note ? `<p class="tip">${esc(note)}</p>` : ''}
         ${
           key.length
-            ? `<h4>Your biggest mistakes</h4><div class="key-list">${key
+            ? `<h4>Your ${[...this.shownGrades].map((x) => GRADE_NAME[x].toLowerCase().replace(/y$/, 'ie') + 's').join(', ')}</h4><div class="key-list">${key
                 .map(
                   (m) => `<button class="key-row" data-ply="${m.ply}">
                     <span><b>${moveNo(m)}${esc(m.san)}${GRADE_MARK[m.grade]}</b> <span class="g g-${m.grade}">${GRADE_NAME[m.grade]}</span></span>
@@ -226,7 +315,9 @@ export class ReviewUI {
                   </button>`,
                 )
                 .join('')}</div>`
-            : '<p>No mistakes or blunders. Nice game.</p>'
+            : this.errors().length
+              ? '<p class="muted">Tap a count above to list those moves.</p>'
+              : '<p>No mistakes or inaccuracies. Nice game.</p>'
         }
         <h4>All moves</h4>
         <div class="review-moves">${this.moveList(r)}</div>`
@@ -237,18 +328,38 @@ export class ReviewUI {
 
     this.root.innerHTML = `
       <button class="link" data-r="back">← All games</button>
-      <h3 class="review-title">You (${this.side === 'white' ? 'White' : 'Black'}) vs ${esc(opp)} <span class="muted">${esc(g.result)}</span></h3>
-      ${r ? '<div class="current-move" aria-live="polite"></div>' : ''}
+      <h3 class="review-title"><span class="outcome outcome-${outcome.toLowerCase()}">${outcome || 'Unfinished'}</span> vs ${esc(opp)}</h3>
+      <p class="muted small review-sub">You played ${this.side === 'white' ? 'White' : 'Black'}${g.date ? ` · ${esc(g.date)}` : ''}</p>
+      ${
+        r
+          ? `<div class="review-now">
+               <div class="current-move" aria-live="polite"></div>
+               <div class="mistake-nav row tight">
+                 <button data-r="prev">◀ Previous mistake</button>
+                 <button data-r="next">Next mistake ▶</button>
+               </div>
+             </div>`
+          : ''
+      }
       ${summary}`;
     this.root.querySelector<HTMLElement>('[data-r=back]')!.onclick = () => this.back();
+    const prev = this.root.querySelector<HTMLElement>('[data-r=prev]');
+    if (prev) prev.onclick = () => this.jump(-1);
+    const next = this.root.querySelector<HTMLElement>('[data-r=next]');
+    if (next) next.onclick = () => this.jump(1);
+    for (const b of this.root.querySelectorAll<HTMLElement>('[data-grade]'))
+      b.onclick = () => {
+        const grade = b.dataset.grade as Grade;
+        if (!this.shownGrades.delete(grade)) this.shownGrades.add(grade);
+        this.renderReview();
+      };
     for (const b of this.root.querySelectorAll<HTMLElement>('[data-ply]'))
       b.onclick = () => {
         // Show the position before the move, so you can see what you should have played.
         const ply = Number(b.dataset.ply);
         this.host.game.goTo(b.classList.contains('key-row') ? ply - 1 : ply);
         this.host.render();
-        // On a phone the board is above this list: bring it into view.
-        if (matchMedia('(max-width: 600px)').matches) document.querySelector('.board-col')!.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        this.boardIntoView();
       };
     this.sync();
   }
@@ -309,8 +420,18 @@ export class ReviewUI {
     const cursor = this.host.game.cursor;
     // Only while the board still shows this game (you can play other moves on it).
     const same = line.length === r.moves.length && r.moves.every((m, i) => line[i].san === m.san);
-    for (const b of this.root.querySelectorAll<HTMLElement>('.review-moves [data-ply]'))
-      b.classList.toggle('current', same && Number(b.dataset.ply) === cursor);
+    for (const b of this.root.querySelectorAll<HTMLElement>('.review-moves [data-ply]')) {
+      const on = same && Number(b.dataset.ply) === cursor;
+      b.classList.toggle('current', on);
+      // Keep it visible in the panel. Not on phones: there it would scroll the board away.
+      if (on && matchMedia('(min-width: 601px)').matches) b.scrollIntoView({ block: 'nearest' });
+    }
+    const errs = this.errors();
+    const prevBtn = this.root.querySelector<HTMLButtonElement>('[data-r=prev]');
+    const nextBtn = this.root.querySelector<HTMLButtonElement>('[data-r=next]');
+    if (prevBtn) prevBtn.disabled = !same || !errs.some((m) => m.ply - 1 < cursor);
+    if (nextBtn) nextBtn.disabled = !same || !errs.some((m) => m.ply - 1 > cursor);
+    if (nextBtn && !errs.length) nextBtn.parentElement!.hidden = true;
     if (!same) return this.showTry(box);
     const played = r.moves[cursor - 1]; // the move that led here
     const next = r.moves[cursor]; // the move played from here
