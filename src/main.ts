@@ -236,6 +236,7 @@ function renderCatalog() {
         <span class="side side-${o.side}">${o.side === 'white' ? 'as White' : 'as Black'}</span></span>
         <span class="idea">${escapeHtml(o.idea)}</span>`;
       card.onclick = () => {
+        leaveDrill();
         game.loadMoves(o.moves.split(' '));
         game.goTo(0); // start at the beginning, step through with → or the buttons
         orientation = o.side;
@@ -324,7 +325,6 @@ function renderProgress() {
     };
   for (const b of root.querySelectorAll<HTMLElement>('[data-start]'))
     b.onclick = () => {
-      if (training()) return flash('Press Stop to leave the drill first');
       const [rep, what] = b.dataset.start!.split(':');
       trainMode = what === 'surprise' ? 'surprise' : 'learn';
       showTab('train');
@@ -362,10 +362,10 @@ const actions: Record<string, () => void> = {
 };
 
 // These would break a running drill, so they wait until you press Stop.
-const BLOCKED_IN_TRAINING = new Set(['new', 'first', 'prev', 'next', 'last', 'takeback', 'load']);
+const ENDS_DRILL = new Set(['new', 'first', 'prev', 'next', 'last', 'takeback', 'load']);
 
 function runAction(name: string) {
-  if (training() && BLOCKED_IN_TRAINING.has(name)) return flash('Press Stop to leave the drill first');
+  if (ENDS_DRILL.has(name)) leaveDrill(); // doing something else ends the drill, no Stop needed
   actions[name]?.();
   render();
 }
@@ -435,7 +435,13 @@ const host = {
     cg.setAutoShapes(shapes.map((s) => ({ orig: s.orig, dest: s.dest, brush: s.brush }))),
 };
 
+/** Ends the drill (or its end card) if one is open. */
+function leaveDrill() {
+  trainer?.stop();
+}
+
 function startDrill(id: string, lesson?: number) {
+  leaveDrill(); // starting another lesson replaces the current one
   const rep = repertoires().find((r) => r.id === id)!;
   warmUp();
   trainer = new Trainer(rep, trainMode, host, $('#train-root'), () => {

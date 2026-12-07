@@ -323,6 +323,7 @@ export class Trainer {
       if (this.stopped) return;
       setTimeout(
         () => {
+          if (this.stopped) return; // you left the drill while they were "thinking"
           const reply = replies?.find((r) => r.san === san);
           this.host.game.play(san);
           this.busy = false;
