@@ -317,3 +317,8 @@ section > button.primary[data-s=scan] { margin: 2px 0 12px; }
   .lvl-filter { gap: 4px; flex-wrap: nowrap; }
   .lvl-filter button { padding: 5px 7px; font-size: 12px; }
 }
+.train-head .row button { white-space: nowrap; }
+@media (max-width: 600px) {
+  .train-head .row { gap: 4px; flex-shrink: 0; }
+  .train-head button { padding: 6px 8px; }
+}

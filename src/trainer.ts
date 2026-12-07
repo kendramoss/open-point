@@ -44,6 +44,10 @@ const FEED_VISIBLE = 3; // newest messages shown; older ones fold away
 
 const learnKey = (rep: string) => `learn|${rep}`;
 
+// Hints in Learn mode: the arrow and the move's name before you play. Kept on this device.
+const HINTS_KEY = 'open-point:hints';
+const hintsOn = () => localStorage.getItem(HINTS_KEY) !== 'off';
+
 export class Trainer {
   busy = false;
   finished = false;
@@ -65,6 +69,7 @@ export class Trainer {
   private prompt: number | null = null; // index of the "Play X" message in Learn mode
 
   private headEl: HTMLElement;
+  private hintsBtn: HTMLElement;
   private feedEl: HTMLElement;
   private routineEl: HTMLElement;
   private endEl: HTMLElement;
@@ -80,6 +85,7 @@ export class Trainer {
       <div class="train-head">
         <div class="train-title"></div>
         <div class="row tight">
+          <button data-train="hints" hidden></button>
           <button data-train="restart">Restart</button>
           <button data-train="stop">Stop</button>
         </div>
@@ -93,6 +99,16 @@ export class Trainer {
     this.endEl = root.querySelector('.endcard')!;
     root.querySelector<HTMLElement>('[data-train=restart]')!.onclick = () => this.start();
     root.querySelector<HTMLElement>('[data-train=stop]')!.onclick = () => this.stop();
+    this.hintsBtn = root.querySelector<HTMLElement>('[data-train=hints]')!;
+    this.hintsBtn.hidden = mode !== 'learn';
+    this.hintsBtn.onclick = () => {
+      localStorage.setItem(HINTS_KEY, hintsOn() ? 'off' : 'on');
+      this.renderHintsBtn();
+      // Waiting for your move: show or hide this move's hint now.
+      const node = this.node();
+      if (this.prompt !== null && node?.mine && this.canMove()) this.showPrompt(node.mine.san, node.mine.note);
+    };
+    this.renderHintsBtn();
     loadOpenings().then(() => this.renderHead());
     if (mode === 'learn') {
       this.lines = linesOf(rep);
@@ -151,6 +167,25 @@ export class Trainer {
     } else this.headEl.innerHTML = `<strong>${this.rep.name}</strong> <span class="muted nowrap">· Surprise me</span>`;
   }
 
+  private renderHintsBtn() {
+    const on = hintsOn();
+    this.hintsBtn.textContent = on ? 'Hints on' : 'Hints off';
+    this.hintsBtn.setAttribute('aria-pressed', String(on));
+    this.hintsBtn.title = on ? 'Hide the arrow and the move before you play' : 'Show the arrow and the move before you play';
+  }
+
+  /** Learn mode: asks for your move, with or without the hint. The reason always shows once you play it. */
+  private showPrompt(san: string, note?: string) {
+    let html = 'Your move. What does your plan play here?';
+    if (hintsOn()) {
+      const m = this.host.game.chess().move(san);
+      this.host.setShapes([{ orig: m.from, dest: m.to, brush: 'blue' }]);
+      html = `Play <b>${san}</b>. ${note ?? ''}`;
+    } else this.host.setShapes([]);
+    if (this.prompt !== null) this.update(this.prompt, html, 'info');
+    else this.prompt = this.say(html, 'info');
+  }
+
   /** Learn mode: start at a given lesson. */
   startAt(index: number) {
     this.setLine(index);
@@ -175,11 +210,7 @@ export class Trainer {
     if (node?.mine) {
       this.offScript = false; // back in the tree (a transposition counts too)
       this.routineEl.hidden = true;
-      if (this.mode === 'learn') {
-        const m = this.host.game.chess().move(node.mine.san);
-        this.host.setShapes([{ orig: m.from, dest: m.to, brush: 'blue' }]);
-        this.prompt = this.say(`Play <b>${node.mine.san}</b>. ${node.mine.note ?? ''}`, 'info');
-      }
+      if (this.mode === 'learn') this.showPrompt(node.mine.san, node.mine.note);
       this.host.render();
       return;
     }
