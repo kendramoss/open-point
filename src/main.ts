@@ -16,6 +16,7 @@ import * as srs from './srs.ts';
 import { warmUp } from './engine.ts';
 import * as store from './store.ts';
 import { SyncUI } from './sync-ui.ts';
+import * as cloud from './cloud.ts';
 import { lessonsOf, tally, repTally, rate, SURPRISE, type Tally } from './lessons.ts';
 
 const MY_RATING = 450; // TODO: read from Chess.com (step 6)
@@ -465,6 +466,14 @@ const syncUI = new SyncUI(
 );
 $('#sync').innerHTML = '<button class="sync-btn">Sync devices</button>';
 $('#sync button').onclick = () => syncUI.open();
+// The header button says how GitHub sync is doing.
+const showSyncStatus = (s: cloud.Status) => {
+  const b = $('#sync button');
+  b.textContent = s.state === 'syncing' ? 'Syncing…' : s.state === 'ok' ? 'Synced' : s.state === 'error' ? 'Sync problem' : 'Sync devices';
+  b.dataset.state = s.state;
+};
+cloud.onStatus(showSyncStatus);
+showSyncStatus(cloud.getStatus());
 
 // Progress that arrives from another device refreshes the opening cards.
 store.onChange((_keys, local) => {
@@ -476,6 +485,7 @@ renderCatalog();
 renderTrainPicker();
 render();
 syncUI.receive(); // if the page was opened from a sync link
+cloud.startAuto();
 loadOpenings().then(() => {
   render();
   if (!$('#tab-progress').hidden) renderProgress();

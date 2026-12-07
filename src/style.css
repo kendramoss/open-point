@@ -332,3 +332,10 @@ section > button.primary[data-s=scan] { margin: 2px 0 12px; }
 .why-btn[aria-expanded='true'] { background: var(--accent-soft); border-color: var(--accent); }
 .why-text { margin: 6px 0 0; padding-top: 6px; border-top: 1px dashed var(--line); color: var(--ink); }
 .send-back { border-top: 1px solid var(--line); margin-top: 12px; }
+
+.other-way { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+.other-way > summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.sheet a { color: var(--accent); }
+.sync-btn[data-state='ok']::before { content: '● '; color: #15781b; }
+.sync-btn[data-state='error']::before { content: '● '; color: #b42318; }
+.sync-btn[data-state='syncing']::before { content: '● '; color: #b86e00; }

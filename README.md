@@ -15,7 +15,8 @@ Openings taught as a **tree of likely replies**, not one line, so a different mo
 - **Surprise me mode:** no hints. Replies are picked by how often players at your level play them. Positions you got wrong or haven't seen come up more often. About one time in four the computer plays a sensible move your tree doesn't cover.
 - **The four questions** for off-script moves: what does their move attack? Is any of my pieces hanging? Can I take something for free? If not, develop or castle. Check your answers to see arrows on the board and up to three good moves (checked by Stockfish).
 - Your reply is graded by Stockfish and by the basic opening rules (no side-pawn pushes, no early queen, don't move the same piece twice).
-- Progress per position (spaced repetition), saved on each device. **Sync devices** makes a link (and QR code) holding your progress; open it on your phone, computer or any other device to merge it in. The newer result for each position wins. No account or server: the progress travels after the `#`, which is never sent to the website.
+- Progress per position (spaced repetition) and a success rate per lesson, saved on each device.
+- **Sync devices**: connect each device once with a GitHub token (gist permission only). Progress is kept in one private gist in your own GitHub account, and every device syncs by itself: on opening, a few seconds after you practise, and when you come back to the tab. A connected device can show a **Connect another device** code, so the others don't need the token typed in. Newer entries win; lesson scores are kept per device, so they add up. Without GitHub, a one-time link or QR code still works.
 
 The reply weights are estimates for players rated about 400–1000. They will be replaced with Lichess explorer numbers.
 

@@ -1,6 +1,7 @@
 // The "Sync devices" window, and the card you see after opening a sync link.
 
 import * as transfer from './transfer.ts';
+import * as cloud from './cloud.ts';
 import * as store from './store.ts';
 import * as srs from './srs.ts';
 import { repertoires } from './repertoire.ts';
@@ -38,6 +39,14 @@ function progress(): Progress[] {
 
 function summary(x: Progress) {
   return `${x.learned} of ${x.total} learned · ${x.tried} lessons tried${x.rate !== undefined ? ` · ${x.rate}% right` : ''}`;
+}
+
+function ago(t: number) {
+  const s = Math.round((Date.now() - t) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(t).toLocaleDateString();
 }
 
 function esc(s: string) {
@@ -119,9 +128,15 @@ export class SyncUI {
         </form>
       </section>`;
     // On a phone you usually receive (from the computer's QR code), so that part comes first.
-    this.show(phone ? getSection + sendSection : sendSection + getSection);
-    const scan = this.dialog.querySelector<HTMLElement>('[data-s=scan]');
-    if (scan) scan.onclick = () => this.scan();
+    const linkWay = phone ? getSection + sendSection : sendSection + getSection;
+    this.show(`
+      ${this.githubSection()}
+      <details class="other-way">
+        <summary>Without GitHub: one-time link or QR code</summary>
+        ${linkWay}
+      </details>`);
+    this.wireGithub();
+    for (const scan of this.dialog.querySelectorAll<HTMLElement>('[data-s=scan]')) scan.onclick = () => this.scan();
 
     this.wireSend(link);
     this.dialog.querySelector<HTMLFormElement>('[data-s=paste]')!.onsubmit = (e) => {
@@ -129,6 +144,109 @@ export class SyncUI {
       const value = this.dialog.querySelector<HTMLInputElement>('#sync-paste')!.value;
       this.receive(value);
     };
+  }
+
+  // ---------- GitHub ----------
+
+  private githubSection(): string {
+    const st = cloud.getStatus();
+    if (st.state === 'off')
+      return `
+        <section>
+          <h3>Sync all your devices</h3>
+          <p>Your progress is kept in a private gist in your GitHub account. Connect each device once. After that it syncs by itself.</p>
+          <ol class="steps">
+            <li><a href="https://github.com/settings/tokens/new?scopes=gist&amp;description=open-point" target="_blank" rel="noopener">Make a GitHub token</a>. Only the <b>gist</b> box should be ticked. For Expiration, pick <b>No expiration</b>.</li>
+            <li>Paste it here and press <b>Connect</b>.</li>
+            <li>Other devices: on this one press <b>Connect another device</b>, then scan that code with <b>Scan QR code</b> on the other device.</li>
+          </ol>
+          <form class="paste" data-s="gh-connect">
+            <label for="gh-token">GitHub token:</label>
+            <div class="row tight">
+              <input id="gh-token" type="password" placeholder="ghp_…" autocomplete="off" spellcheck="false" />
+              <button type="submit" class="primary">Connect</button>
+            </div>
+            <p class="paste-error gh-error" role="alert" hidden></p>
+          </form>
+          ${typeof navigator.mediaDevices?.getUserMedia === "function" ? '<p class="muted small">Already connected on another device? Press <b>Scan QR code</b> below and scan its <b>Connect another device</b> code.</p><button data-s="scan">Scan QR code</button>' : ''}
+        </section>`;
+    const when =
+      st.state === 'ok' ? (st.at ? `Last synced ${ago(st.at)}.` : '') : st.state === 'syncing' ? 'Syncing…' : '';
+    return `
+      <section>
+        <h3>Synced with GitHub</h3>
+        <p>Account <b>${esc(cloud.account() ?? '')}</b>. This device syncs by itself. ${when}</p>
+        ${st.state === 'error' ? `<p class="paste-error">${esc(st.message)}</p>` : ''}
+        <div class="row tight">
+          <button class="primary" data-s="gh-sync">Sync now</button>
+          <button data-s="gh-add">Connect another device</button>
+          <button data-s="gh-off">Disconnect</button>
+        </div>
+      </section>`;
+  }
+
+  private wireGithub() {
+    const form = this.dialog.querySelector<HTMLFormElement>('[data-s=gh-connect]');
+    if (form)
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const input = this.dialog.querySelector<HTMLInputElement>('#gh-token')!;
+        const err = this.dialog.querySelector<HTMLElement>('.gh-error')!;
+        if (!input.value.trim()) return;
+        err.hidden = true;
+        form.querySelector<HTMLButtonElement>('button')!.disabled = true;
+        try {
+          await cloud.connect(input.value);
+          this.onChanged();
+          this.open();
+        } catch (x) {
+          err.textContent = (x as Error).message;
+          err.hidden = false;
+          form.querySelector<HTMLButtonElement>('button')!.disabled = false;
+        }
+      };
+    const syncNow = this.dialog.querySelector<HTMLElement>('[data-s=gh-sync]');
+    if (syncNow)
+      syncNow.onclick = async () => {
+        await cloud.sync();
+        this.onChanged();
+        this.open();
+      };
+    const off = this.dialog.querySelector<HTMLElement>('[data-s=gh-off]');
+    if (off)
+      off.onclick = () => {
+        cloud.disconnect();
+        this.open();
+      };
+    const add = this.dialog.querySelector<HTMLElement>('[data-s=gh-add]');
+    if (add) add.onclick = () => this.showConnectCode();
+  }
+
+  /** A code that connects another device to the same gist. */
+  private async showConnectCode() {
+    const link = cloud.connectLink(transfer.LIVE_URL)!;
+    const phone = isPhone();
+    const canShare = phone && typeof navigator.share === 'function';
+    const qr = phone ? null : await transfer.qrSvg(link);
+    this.show(`
+      <h3>Connect another device</h3>
+      ${qr ? `<div class="qr">${qr}</div>` : ''}
+      <ol class="steps">
+        <li>On the other device, open open-point and press <b>Sync devices</b>.</li>
+        <li>${qr ? 'Press <b>Scan QR code</b> and point it at this code.' : `${canShare ? 'Share' : 'Copy'} this link to yourself, then paste it in <b>Or paste a link</b> there.`}</li>
+      </ol>
+      <p class="tip">This code holds your GitHub token. Only use it on your own devices.</p>
+      <div class="row tight">
+        ${canShare ? '<button data-s="share">Share link</button>' : ''}
+        <button data-s="copy">Copy link</button>
+        <button data-s="back">Back</button>
+      </div>
+      <div class="copy-box" hidden>
+        <label for="sync-link">Copy this link${phone ? ' (press and hold)' : ' (Ctrl+C)'}:</label>
+        <textarea id="sync-link" rows="3" readonly>${esc(link)}</textarea>
+      </div>`);
+    this.wireSend(link);
+    this.dialog.querySelector<HTMLElement>('[data-s=back]')!.onclick = () => this.open();
   }
 
   private scanner: { stop(): void; destroy(): void } | null = null;
@@ -151,7 +269,7 @@ export class SyncUI {
       const scanner = new QrScanner(
         video,
         (result) => {
-          if (!result.data.includes('#sync=')) {
+          if (!result.data.includes('#sync=') && !result.data.includes('#connect=')) {
             msg.textContent = 'That QR code is not an open-point sync code. Point at the one in Sync devices.';
             return;
           }
@@ -207,6 +325,23 @@ export class SyncUI {
 
   /** Merges a link (from the address bar, or pasted) and shows what changed. */
   async receive(pasted?: string) {
+    // A connect code (from Connect another device): join the same GitHub gist.
+    const text = pasted ?? location.hash;
+    if (text.includes('#connect=')) {
+      if (pasted === undefined) history.replaceState(null, '', location.pathname + location.search);
+      try {
+        await cloud.adopt(text);
+        this.onChanged();
+        return this.show(
+          `<h3>This device is connected</h3><p>It syncs with your GitHub by itself now.</p><ul class="progress-list">${progress()
+            .map((x) => `<li><b>${esc(x.name)}</b>: ${summary(x)}</li>`)
+            .join('')}</ul>`,
+          true,
+        );
+      } catch (e) {
+        return this.show(`<h3>Could not connect</h3><p>${esc((e as Error).message)}</p>`, true);
+      }
+    }
     const before = progress();
     const r = await transfer.receive(pasted);
     if (!r) return;
