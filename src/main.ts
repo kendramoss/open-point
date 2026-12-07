@@ -117,6 +117,7 @@ function render() {
       dests: over ? new Map() : dests(chess),
     },
   });
+  document.body.classList.toggle('drilling', !!trainer);
   renderStatus(chess, turn);
   renderMoves();
   renderOpening();
@@ -375,6 +376,8 @@ function startDrill(id: string) {
     render();
   });
   trainer.start();
+  // On a phone, bring the board and the coach messages under it into view.
+  if (matchMedia('(max-width: 600px)').matches) $('.board-col').scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
 
 // ---------- sync between devices ----------

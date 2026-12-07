@@ -45,9 +45,36 @@ function migrateOld(d: Data) {
   localStorage.setItem(STORE, JSON.stringify(d));
 }
 
+/** Takes entries another tab saved that are newer than ours. Returns their keys. */
+function pullFromDisk(raw: string | null): string[] {
+  let disk: Data;
+  try {
+    disk = JSON.parse(raw ?? '{}');
+  } catch {
+    return [];
+  }
+  const newer: string[] = [];
+  for (const [k, e] of Object.entries(disk)) {
+    if (!data[k] || e.t > data[k].t) {
+      data[k] = e;
+      newer.push(k);
+    }
+  }
+  return newer;
+}
+
 function save() {
+  // Another tab may have saved since we loaded: keep its newer entries, don't overwrite them.
+  pullFromDisk(localStorage.getItem(STORE));
   localStorage.setItem(STORE, JSON.stringify(data));
 }
+
+// Another tab on this device saved: pick up its changes straight away.
+addEventListener('storage', (e) => {
+  if (e.key !== STORE) return;
+  const newer = pullFromDisk(e.newValue);
+  if (newer.length) emit(newer, false);
+});
 
 export function get<T>(key: string): T | undefined {
   return data[key]?.v as T | undefined;

@@ -82,9 +82,9 @@ export class Trainer {
           <button data-train="stop">Stop</button>
         </div>
       </div>
-      <div class="feed" aria-live="polite"></div>
+      <div class="endcard" hidden></div>
       <div class="routine" hidden></div>
-      <div class="endcard" hidden></div>`;
+      <div class="feed" aria-live="polite"></div>`;
     this.headEl = root.querySelector('.train-title')!;
     this.feedEl = root.querySelector('.feed')!;
     this.routineEl = root.querySelector('.routine')!;
@@ -148,7 +148,7 @@ export class Trainer {
 
   private renderHead() {
     const mode = this.mode === 'learn' ? `Learn · line ${this.lineIndex + 1} of ${this.lines.length}` : 'Surprise me';
-    this.headEl.innerHTML = `<strong>${this.rep.name}</strong> <span class="muted">· ${mode}</span>`;
+    this.headEl.innerHTML = `<strong>${this.rep.name}</strong> <span class="muted nowrap">· ${mode}</span>`;
   }
 
   private next() {
@@ -435,6 +435,7 @@ export class Trainer {
     this.renderFeed();
   }
 
+  /** Newest message first, at the top, so you never scroll to find it. Older ones fold away below. */
   private renderFeed() {
     const hidden = this.showAll ? 0 : Math.max(0, this.messages.length - FEED_VISIBLE);
     const toggle = hidden
@@ -443,11 +444,11 @@ export class Trainer {
         ? `<button class="link" data-feed="less">Show fewer</button>`
         : '';
     this.feedEl.innerHTML =
-      toggle +
       this.messages
         .slice(hidden)
-        .map((m) => `<p class="msg msg-${m.tone}">${m.html}</p>`)
-        .join('');
+        .reverse()
+        .map((m, i) => `<p class="msg msg-${m.tone}${i === 0 ? ' latest' : ''}">${m.html}</p>`)
+        .join('') + toggle;
     const t = this.feedEl.querySelector<HTMLElement>('[data-feed]');
     if (t)
       t.onclick = () => {

@@ -167,6 +167,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .msg-ok { border-left-color: #e68f00; background: #fdf5e7; }
 .msg-bad { border-left-color: #b42318; background: #fcefee; }
 .msg-info { border-left-color: var(--accent); }
+.feed .msg:not(.latest) { opacity: 0.7; }
+.endcard, .routine { margin-top: 10px; }
 
 .routine { margin-top: 12px; border: 1px solid var(--accent); border-radius: 10px; padding: 12px; background: #fffdf9; }
 .routine h4 { margin: 0 0 8px; font-size: 15px; }
@@ -248,3 +250,36 @@ section > button.primary[data-s=scan] { margin: 2px 0 12px; }
   .brand { grid-column: 1; justify-self: start; justify-content: flex-start; gap: 4px 10px; }
   .sync { grid-column: 2; }
 }
+
+/* board coordinates: inside the board, letters in the bottom-right and numbers in the top-left of each edge square */
+.cg-wrap coords { font-size: 11px; font-weight: 600; opacity: 0.9; }
+.cg-wrap coords.files { left: 0; bottom: 1px; height: auto; }
+.cg-wrap coords.files coord { text-align: right; padding-right: 3px; }
+.cg-wrap coords.ranks { left: 3px; top: 1px; }
+.cg-wrap coords.ranks coord { transform: none; }
+
+/* phones */
+@media (max-width: 600px) {
+  .tagline { display: none; }
+  .top { padding: 8px 12px 0; }
+  .layout { padding: 8px 8px 12px; gap: 10px; }
+  .layout .board-col { width: 100%; }
+  .material { min-height: 18px; padding: 0 2px; font-size: 14px; line-height: 18px; }
+  .cg-wrap coords { font-size: 12px; }
+  .controls { flex-wrap: nowrap; gap: 4px; margin-top: 6px; }
+  .controls button { padding: 7px 9px; }
+  .controls button[data-action=new] .long { display: none; }
+  .panel { padding: 12px; gap: 8px; max-height: none; overflow: visible; }
+  /* during a drill the coach messages say whose move it is, and the move buttons are locked */
+  .drilling .status-box,
+  .drilling .controls { display: none; }
+}
+@media (min-width: 601px) {
+  .controls button[data-action=new] .short { display: none; }
+}
+@media (max-width: 600px) {
+  .train-head { flex-wrap: nowrap; }
+  .train-title { min-width: 0; font-size: 14px; }
+  .train-head button { padding: 6px 10px; }
+}
+.nowrap { white-space: nowrap; }
