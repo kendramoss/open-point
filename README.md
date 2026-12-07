@@ -8,8 +8,8 @@ Learn chess openings, starting from the basics. Built for players around 400–1
 
 Openings taught as a **tree of likely replies**, not one line, so a different move from your opponent doesn't leave you stuck.
 
-- **Two trees:** Italian Game as White (covers 1…e5 and the common other first replies: 1…d5, 1…c5, 1…e6, 1…c6 and more), and 1…e5 / 1…d5 as Black (covers the Italian, Ruy Lopez, Scotch, Scholar's Mate tries, Queen's Gambit, London and more). Every one of your moves comes with a one-line reason.
-- **Learn mode:** the computer follows your tree and shows your move with a blue arrow and the reason for it.
+- **Two trees:** Italian Game as White (covers 1…e5 and the common other first replies: 1…d5, 1…c5, 1…e6, 1…c6 and more), and 1…e5 / 1…d5 as Black (covers the Italian, Ruy Lopez, Scotch, Scholar's Mate tries, Queen's Gambit, London and more). Every move in the tree, yours and the opponent's, comes with a one-line note.
+- **Learn mode:** goes through every line of the tree one at a time, most common first ("line 3 of 52"). A blue arrow shows your move with the reason for it. Each line ends on a card with your score and **Next line** or **Practise this line again**.
 - **Surprise me mode:** no hints. Replies are picked by how often players at your level play them. Positions you got wrong or haven't seen come up more often. About one time in four the computer plays a sensible move your tree doesn't cover.
 - **The four questions** for off-script moves: what does their move attack? Is any of my pieces hanging? Can I take something for free? If not, develop or castle. Check your answers to see arrows on the board and up to three good moves (checked by Stockfish).
 - Your reply is graded by Stockfish and by the basic opening rules (no side-pawn pushes, no early queen, don't move the same piece twice).

@@ -13,11 +13,14 @@
 import { Chess } from 'chess.js';
 import { positionKey, START_FEN } from './game.ts';
 import type { Side } from './catalog';
+import { REPLY_NOTES } from './reply-notes.ts';
 
 export interface Reply {
   san: string;
   weight: number;
   note?: string;
+  /** The moves that first led here, for error messages. */
+  path?: string;
 }
 
 export interface TreeNode {
@@ -156,6 +159,7 @@ export function build(src: Source): Repertoire {
   const mySide = src.side === 'white' ? 'w' : 'b';
   for (const line of src.lines) {
     const chess = new Chess(START_FEN);
+    const path: string[] = [];
     for (const m of line.matchAll(TOKEN)) {
       const [, san, weight, note] = m;
       const key = positionKey(chess.fen());
@@ -168,6 +172,7 @@ export function build(src: Source): Repertoire {
       } catch {
         throw new Error(`${src.name}: illegal move "${san}" in line: ${line}`);
       }
+      path.push(move.san);
       if (mine) {
         if (node.mine && node.mine.san !== move.san)
           throw new Error(`${src.name}: two different answers (${node.mine.san}, ${move.san}) in one position`);
@@ -176,18 +181,64 @@ export function build(src: Source): Repertoire {
       } else {
         node.replies ??= [];
         let r = node.replies.find((x) => x.san === move.san);
-        if (!r) node.replies.push((r = { san: move.san, weight: weight ? Number(weight) : 0 }));
+        if (!r) node.replies.push((r = { san: move.san, weight: weight ? Number(weight) : 0, path: path.join(' ') }));
         if (weight) r.weight = Number(weight);
         if (note) r.note ??= note;
       }
     }
   }
   // Replies listed without a weight get a small one so they still come up.
-  for (const n of nodes.values()) for (const r of n.replies ?? []) if (!r.weight) r.weight = 5;
+  // Replies without an inline note take one from reply-notes.ts.
+  const extra = REPLY_NOTES[src.id] ?? {};
+  for (const n of nodes.values())
+    for (const r of n.replies ?? []) {
+      if (!r.weight) r.weight = 5;
+      r.note ??= extra[r.path ?? ''];
+    }
   return { id: src.id, name: src.name, side: src.side, summary: src.summary, nodes };
 }
 
 let built: Repertoire[] | null = null;
 export function repertoires(): Repertoire[] {
   return (built ??= SOURCES.map(build));
+}
+
+export interface LearnLine {
+  moves: string[]; // SAN from the start position
+  chance: number; // how likely this line is, from the reply weights
+}
+
+/**
+ * Every line in the tree, most likely first. Learn mode walks through these
+ * in order, so the main line comes before the rare replies.
+ */
+export function linesOf(rep: Repertoire): LearnLine[] {
+  const out: LearnLine[] = [];
+  const walk = (chess: Chess, moves: string[], chance: number, seen: Set<string>) => {
+    const key = positionKey(chess.fen());
+    const node = rep.nodes.get(key);
+    if (seen.has(key) || moves.length > 40) return;
+    seen = new Set(seen).add(key);
+    if (node?.mine) {
+      const c = new Chess(chess.fen());
+      c.move(node.mine.san);
+      return walk(c, [...moves, node.mine.san], chance, seen);
+    }
+    const replies = node?.replies ?? [];
+    const yourTurn = chess.turn() === (rep.side === 'white' ? 'w' : 'b');
+    if (yourTurn || !replies.length) {
+      // A line ends on your move, so drop a trailing opponent move you have no answer to.
+      const end = yourTurn ? moves.slice(0, -1) : moves;
+      if (end.length && !out.some((l) => l.moves.join(' ') === end.join(' '))) out.push({ moves: end, chance });
+      return;
+    }
+    const total = replies.reduce((a, r) => a + r.weight, 0);
+    for (const r of replies) {
+      const c = new Chess(chess.fen());
+      c.move(r.san);
+      walk(c, [...moves, r.san], (chance * r.weight) / total, seen);
+    }
+  };
+  walk(new Chess(START_FEN), [], 1, new Set());
+  return out.sort((a, b) => b.chance - a.chance);
 }

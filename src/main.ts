@@ -110,7 +110,8 @@ function render() {
     check: chess.inCheck() ? turn : false,
     lastMove: last ? [last.from, last.to] : undefined,
     movable: {
-      color: over || (training() && !trainer!.canMove()) ? undefined : turn,
+      // During a drill, and on its end card, only the trainer decides when you can move.
+      color: over || (trainer && !trainer.canMove()) ? undefined : turn,
       dests: over ? new Map() : dests(chess),
     },
   });
@@ -190,9 +191,11 @@ function renderMaterial(chess: Chess) {
       .map((t) => GLYPH[t].repeat(Math.max(0, start[other][t] - count[other][t])))
       .join('');
   };
+  const anyTaken = taken('w') || taken('b');
   const line = (by: 'w' | 'b') => {
+    if (!anyTaken) return ''; // nothing to show until the first capture
     const lead = by === 'w' ? score : -score;
-    return `${taken(by) || '<span class="muted">nothing taken</span>'}${lead > 0 ? ` <b>+${lead}</b>` : ''}`;
+    return `${taken(by)}${lead > 0 ? ` <b>+${lead}</b>` : ''}`;
   };
   const top = orientation === 'white' ? 'b' : 'w';
   const bottom = top === 'w' ? 'b' : 'w';

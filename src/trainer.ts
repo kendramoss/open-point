@@ -1,14 +1,15 @@
 // The opening trainer.
 //
-// Learn:      the computer follows your tree and shows you each move with its reason.
+// Learn:       goes through the lines of your tree one by one, most common first.
+//              The computer follows the line and shows your move with its reason.
 // Surprise me: no hints. The computer picks replies by how often people play them,
-//             leans toward positions you got wrong or have not seen, and about one
-//             time in four plays a move your tree does not cover. Then you use the
-//             four questions (see routine.ts).
+//              leans toward positions you got wrong or have not seen, and about one
+//              time in four plays a move your tree does not cover. Then you use the
+//              four questions (see routine.ts).
 
 import { Chess, type Move } from 'chess.js';
 import { Game, positionKey } from './game.ts';
-import type { Repertoire, Reply } from './repertoire.ts';
+import { linesOf, type LearnLine, type Repertoire, type Reply } from './repertoire.ts';
 import * as srs from './srs.ts';
 import { analyse } from './engine.ts';
 import {
@@ -36,16 +37,34 @@ type Tone = 'them' | 'good' | 'bad' | 'info' | 'ok';
 
 const OFF_SCRIPT_CHANCE = 0.25;
 const REPLY_DELAY = 550;
+const FEED_VISIBLE = 3; // newest messages shown; older ones fold away
+
+const learnStore = (rep: string) => `open-point:learn:${rep}`;
 
 export class Trainer {
   busy = false;
   finished = false;
+  private stopped = false;
   private offScript = false; // the opponent has left your tree
   private routineShown = false;
   private candidates: Promise<{ best?: { score: number }; moves: Candidate[] }> | null = null;
-  private feed: HTMLElement;
+
+  // Learn mode: which line we are on
+  private lines: LearnLine[] = [];
+  private lineIndex = 0;
+
+  // Score for the end card: your moves right first time
+  private asked = new Set<string>();
+  private missed = new Set<string>();
+
+  private messages: { html: string; tone: Tone }[] = [];
+  private showAll = false;
+  private prompt: number | null = null; // index of the "Play X" message in Learn mode
+
+  private headEl: HTMLElement;
+  private feedEl: HTMLElement;
   private routineEl: HTMLElement;
-  private stopped = false;
+  private endEl: HTMLElement;
 
   constructor(
     readonly rep: Repertoire,
@@ -56,18 +75,25 @@ export class Trainer {
   ) {
     root.innerHTML = `
       <div class="train-head">
-        <div><strong>${rep.name}</strong> <span class="muted">· ${mode === 'learn' ? 'Learn' : 'Surprise me'}</span></div>
+        <div class="train-title"></div>
         <div class="row tight">
           <button data-train="restart">Restart</button>
           <button data-train="stop">Stop</button>
         </div>
       </div>
       <div class="feed" aria-live="polite"></div>
-      <div class="routine" hidden></div>`;
-    this.feed = root.querySelector('.feed')!;
+      <div class="routine" hidden></div>
+      <div class="endcard" hidden></div>`;
+    this.headEl = root.querySelector('.train-title')!;
+    this.feedEl = root.querySelector('.feed')!;
     this.routineEl = root.querySelector('.routine')!;
+    this.endEl = root.querySelector('.endcard')!;
     root.querySelector<HTMLElement>('[data-train=restart]')!.onclick = () => this.start();
     root.querySelector<HTMLElement>('[data-train=stop]')!.onclick = () => this.stop();
+    if (mode === 'learn') {
+      this.lines = linesOf(rep);
+      this.lineIndex = Number(localStorage.getItem(learnStore(rep.id)) ?? 0) % this.lines.length;
+    }
   }
 
   private get side() {
@@ -88,16 +114,24 @@ export class Trainer {
   }
 
   start() {
-    this.host.game.reset();
-    this.host.setOrientation(this.rep.side);
-    this.feed.innerHTML = '';
-    this.routineEl.hidden = true;
+    this.stopped = false;
+    this.finished = false;
+    this.busy = false;
     this.offScript = false;
     this.routineShown = false;
-    this.finished = false;
+    this.asked.clear();
+    this.missed.clear();
+    this.messages = [];
+    this.showAll = false;
+    this.prompt = null;
+    this.routineEl.hidden = true;
+    this.endEl.hidden = true;
+    this.host.game.reset();
+    this.host.setOrientation(this.rep.side);
+    this.renderHead();
     this.say(
       this.mode === 'learn'
-        ? 'Play the move shown by the blue arrow. Read why it is played.'
+        ? 'Play the move shown by the blue arrow, and read why.'
         : 'Play your opening. No hints this time, and expect surprises.',
       'info',
     );
@@ -111,9 +145,13 @@ export class Trainer {
     this.onEnd();
   }
 
+  private renderHead() {
+    const mode = this.mode === 'learn' ? `Learn · line ${this.lineIndex + 1} of ${this.lines.length}` : 'Surprise me';
+    this.headEl.innerHTML = `<strong>${this.rep.name}</strong> <span class="muted">· ${mode}</span>`;
+  }
+
   private next() {
     if (this.stopped) return;
-    this.host.setShapes([]);
     const chess = this.host.game.chess();
     if (chess.isGameOver()) return this.finish(chess.isCheckmate() ? 'Checkmate. The line is over.' : 'The game is over.');
     if (chess.turn() === this.side) this.yourTurn();
@@ -124,13 +162,16 @@ export class Trainer {
 
   private yourTurn() {
     const node = this.node();
+    if (this.mode === 'learn' && this.host.game.line.length >= this.lines[this.lineIndex].moves.length) {
+      return this.finish();
+    }
     if (node?.mine) {
       this.offScript = false; // back in the tree (a transposition counts too)
       this.routineEl.hidden = true;
       if (this.mode === 'learn') {
         const m = this.host.game.chess().move(node.mine.san);
         this.host.setShapes([{ orig: m.from, dest: m.to, brush: 'blue' }]);
-        this.say(`Play <b>${node.mine.san}</b>. ${node.mine.note ?? ''}`, 'info');
+        this.prompt = this.say(`Play <b>${node.mine.san}</b>. ${node.mine.note ?? ''}`, 'info');
       }
       this.host.render();
       return;
@@ -140,7 +181,7 @@ export class Trainer {
       this.host.render();
       return;
     }
-    this.finish('You reached the end of this line. Well done.');
+    this.finish();
   }
 
   /** Called by the board when you make a move. */
@@ -149,22 +190,27 @@ export class Trainer {
     const before = this.host.game.fen();
     const key = this.key();
     const node = this.node();
-    const test = new Chess(before);
     let played: Move;
     try {
-      played = test.move({ from, to, promotion });
+      played = new Chess(before).move({ from, to, promotion });
     } catch {
       return this.host.render();
     }
 
     if (node?.mine) {
+      this.asked.add(key);
       if (played.san === node.mine.san) {
         srs.pass(this.rep.id, key);
+        this.host.setShapes([]);
         this.host.game.play(played.san);
-        if (this.mode !== 'learn') this.say(`✓ <b>${played.san}</b>. ${node.mine.note ?? ''}`, 'good');
-        else this.say(`✓ <b>${played.san}</b>`, 'good');
+        const text = `✓ <b>${played.san}</b>. ${node.mine.note ?? ''}`;
+        // In Learn mode the "Play X" line turns into the tick instead of adding a new one.
+        if (this.prompt !== null) this.update(this.prompt, text, 'good');
+        else this.say(text, 'good');
+        this.prompt = null;
         this.afterYourMove();
       } else {
+        this.missed.add(key);
         srs.fail(this.rep.id, key);
         const right = new Chess(before).move(node.mine.san);
         this.host.setShapes([{ orig: right.from, dest: right.to, brush: 'blue' }]);
@@ -194,10 +240,7 @@ export class Trainer {
 
   private afterYourMove() {
     this.host.render();
-    const node = this.node();
-    if (this.offScript && !node?.replies) {
-      return this.finish('That was the off-script part. Restart to try another line.');
-    }
+    if (this.offScript && !this.node()?.replies) return this.finish();
     setTimeout(() => this.next(), REPLY_DELAY);
   }
 
@@ -212,7 +255,8 @@ export class Trainer {
     if (rule && g.tone === 'good') g = { label: 'Playable, but', tone: 'ok' };
     const better = cands!.moves.filter((c) => c.san !== played.san);
     const tip = better.length ? ` Better was <b>${better[0].san}</b>: ${better[0].why.toLowerCase()}` : '';
-    const label = rule && g.label === 'Playable, but' ? `Playable, but: ${rule.toLowerCase()}` : `${g.label}.${rule ? ` ${rule}` : ''}`;
+    const label =
+      rule && g.label === 'Playable, but' ? `Playable, but: ${rule.toLowerCase()}` : `${g.label}.${rule ? ` ${rule}` : ''}`;
     this.say(`<b>${played.san}</b>: ${label}${g.tone === 'good' ? '' : tip}`, g.tone);
   }
 
@@ -220,39 +264,50 @@ export class Trainer {
 
   private theirTurn() {
     const replies = this.node()?.replies;
-    if (!replies?.length && !this.offScript) return this.finish('You reached the end of this line. Well done.');
+    let fixed: string | undefined;
+    if (this.mode === 'learn') {
+      fixed = this.lines[this.lineIndex].moves[this.host.game.line.length];
+      if (!fixed) return this.finish();
+    } else if (!replies?.length) return this.finish();
+
     this.busy = true;
     this.host.render();
-    const choose = async (): Promise<{ san: string; reply?: Reply; surprise: boolean }> => {
-      if (this.mode === 'surprise' && replies?.length && Math.random() < OFF_SCRIPT_CHANCE) {
-        const s = await this.surpriseMove(replies);
+    const choose = async (): Promise<{ san: string; surprise: boolean }> => {
+      if (fixed) return { san: fixed, surprise: false };
+      if (Math.random() < OFF_SCRIPT_CHANCE) {
+        const s = await this.surpriseMove(replies!);
         if (s) return { san: s, surprise: true };
       }
-      const reply = this.pick(replies ?? []);
-      return { san: reply.san, reply, surprise: false };
+      return { san: this.pick(replies!).san, surprise: false };
     };
     const started = Date.now();
-    choose().then(({ san, reply, surprise }) => {
+    choose().then(({ san, surprise }) => {
       if (this.stopped) return;
-      setTimeout(() => {
-        this.host.game.play(san);
-        this.busy = false;
-        if (surprise) {
-          this.offScript = true;
-          this.routineShown = false;
-          this.say(`They played <b>${san}</b>. This is <b>not</b> in your plan. Don't panic: use the four questions.`, 'them');
-        } else {
-          this.say(`They played <b>${san}</b>. ${reply?.note ?? ''}`, 'them');
-        }
-        this.next();
-      }, Math.max(0, REPLY_DELAY - (Date.now() - started)));
+      setTimeout(
+        () => {
+          const reply = replies?.find((r) => r.san === san);
+          this.host.game.play(san);
+          this.busy = false;
+          if (surprise) {
+            this.offScript = true;
+            this.routineShown = false;
+            this.say(
+              `They played <b>${san}</b>. This is <b>not</b> in your plan. Don't panic: use the four questions.`,
+              'them',
+            );
+          } else {
+            this.say(`They played <b>${san}</b>. ${reply?.note ?? ''}`, 'them');
+          }
+          this.next();
+        },
+        Math.max(0, REPLY_DELAY - (Date.now() - started)),
+      );
     });
   }
 
-  /** Weighted random reply. In Surprise mode, replies leading to due positions count three times. */
+  /** Weighted random reply. Replies leading to positions due for review count three times. */
   private pick(replies: Reply[]): Reply {
     const weights = replies.map((r) => {
-      if (this.mode !== 'surprise') return r.weight;
       const c = this.host.game.chess();
       c.move(r.san);
       return r.weight * (srs.isDue(this.rep.id, positionKey(c.fen())) ? 3 : 1);
@@ -294,24 +349,31 @@ export class Trainer {
     this.routineEl.hidden = false;
     this.routineEl.innerHTML = `
       <h4>The four questions</h4>
+      <div class="good-moves" hidden></div>
       <ol class="questions">
         <li><b>What does their move attack?</b><span class="answer" hidden>${q1.text}</span></li>
         <li><b>Is any of my pieces hanging?</b><span class="answer" hidden>${q2.text}</span></li>
         <li><b>Can I take something for free?</b><span class="answer" hidden>${q3.text}</span></li>
-        <li><b>If not: develop a piece toward the centre, or castle.</b><span class="answer q4" hidden>Thinking…</span></li>
+        <li><b>If not: develop a piece toward the centre, or castle.</b></li>
       </ol>
       <p class="muted small">Think about each one, then check your answers. You can play any move.</p>
       <button class="primary" data-reveal>Show answers</button>`;
+    this.scrollIntoView(this.routineEl);
 
     this.routineEl.querySelector<HTMLElement>('[data-reveal]')!.onclick = (e) => {
       (e.currentTarget as HTMLElement).hidden = true;
+      this.routineEl.querySelector<HTMLElement>('.small')!.hidden = true;
       for (const a of this.routineEl.querySelectorAll<HTMLElement>('.answer')) a.hidden = false;
       const shapes = [...q1.shapes, ...q2.shapes, ...q3.shapes];
       this.host.setShapes(shapes);
+      // The good moves go at the top, so they are the first thing you see.
+      const box = this.routineEl.querySelector<HTMLElement>('.good-moves')!;
+      box.hidden = false;
+      box.innerHTML = '<span class="muted">Finding good moves…</span>';
+      this.scrollIntoView(this.routineEl);
       this.candidates!.then(({ moves }) => {
-        const el = this.routineEl.querySelector<HTMLElement>('.q4')!;
-        el.innerHTML = moves.length
-          ? `Good moves here: ${moves.map((m) => `<b>${m.san}</b> (${m.why.replace(/\.$/, '').toLowerCase()})`).join('; ')}.`
+        box.innerHTML = moves.length
+          ? `<b>Good moves here</b><ul>${moves.map((m) => `<li><b>${m.san}</b>: ${m.why}</li>`).join('')}</ul>`
           : 'Could not load Stockfish. Use the rules: develop a knight or bishop, or castle.';
         this.host.setShapes([...shapes, ...moves.map((m) => ({ orig: m.from, dest: m.to, brush: 'blue' as const }))]);
       });
@@ -323,20 +385,77 @@ export class Trainer {
     return line.length >= 2 ? line[line.length - 2].fen : this.host.game.startFen;
   }
 
-  // ---------- feed ----------
+  // ---------- end of a drill ----------
 
-  private say(html: string, tone: Tone) {
-    const p = document.createElement('p');
-    p.className = `msg msg-${tone}`;
-    p.innerHTML = html;
-    this.feed.append(p);
-    this.feed.scrollTop = this.feed.scrollHeight;
-  }
-
-  private finish(text: string) {
+  private finish(note?: string) {
     this.finished = true;
     this.busy = false;
-    this.say(text, 'info');
+    this.prompt = null;
+    this.host.setShapes([]);
+    this.routineEl.hidden = true;
+    const total = this.asked.size;
+    const right = total - this.missed.size;
+    const learn = this.mode === 'learn';
+    const lastLine = learn && this.lineIndex === this.lines.length - 1;
+    const title = note ?? (this.offScript ? 'Off-script practice done' : 'Line done');
+    const score = total ? `You got ${right} of ${total} ${total === 1 ? 'move' : 'moves'} right first time.` : '';
+    this.endEl.hidden = false;
+    this.endEl.innerHTML = `
+      <h4>${title}</h4>
+      <p>${score}${learn && lastLine ? ' That was the last line. Next starts again from line 1.' : ''}</p>
+      <div class="row tight">
+        <button class="primary" data-end="next">${learn ? 'Next line' : 'Next drill'}</button>
+        <button data-end="again">${learn ? 'Practise this line again' : 'Back to openings'}</button>
+      </div>`;
+    this.endEl.querySelector<HTMLElement>('[data-end=next]')!.onclick = () => {
+      if (learn) this.setLine(this.lineIndex + 1);
+      this.start();
+    };
+    this.endEl.querySelector<HTMLElement>('[data-end=again]')!.onclick = () => (learn ? this.start() : this.stop());
+    this.scrollIntoView(this.endEl);
     this.host.render();
+  }
+
+  private setLine(i: number) {
+    this.lineIndex = i % this.lines.length;
+    localStorage.setItem(learnStore(this.rep.id), String(this.lineIndex));
+  }
+
+  // ---------- feed ----------
+
+  private say(html: string, tone: Tone): number {
+    this.messages.push({ html, tone });
+    this.renderFeed();
+    return this.messages.length - 1;
+  }
+
+  private update(i: number, html: string, tone: Tone) {
+    this.messages[i] = { html, tone };
+    this.renderFeed();
+  }
+
+  private renderFeed() {
+    const hidden = this.showAll ? 0 : Math.max(0, this.messages.length - FEED_VISIBLE);
+    const toggle = hidden
+      ? `<button class="link" data-feed="more">Show ${hidden} earlier</button>`
+      : this.showAll && this.messages.length > FEED_VISIBLE
+        ? `<button class="link" data-feed="less">Show fewer</button>`
+        : '';
+    this.feedEl.innerHTML =
+      toggle +
+      this.messages
+        .slice(hidden)
+        .map((m) => `<p class="msg msg-${m.tone}">${m.html}</p>`)
+        .join('');
+    const t = this.feedEl.querySelector<HTMLElement>('[data-feed]');
+    if (t)
+      t.onclick = () => {
+        this.showAll = t.dataset.feed === 'more';
+        this.renderFeed();
+      };
+  }
+
+  private scrollIntoView(el: HTMLElement) {
+    requestAnimationFrame(() => el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
   }
 }

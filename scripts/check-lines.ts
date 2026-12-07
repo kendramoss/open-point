@@ -16,7 +16,11 @@ for (const src of SOURCES) {
     const r = build(src);
     const mine = [...r.nodes.values()].filter((n) => n.mine).length;
     const noNote = [...r.nodes.values()].filter((n) => n.mine && !n.mine.note).length;
-    console.log(`${r.name}: ${r.nodes.size} positions, ${mine} with your move (${noNote} without a note)`);
+    const replies = [...r.nodes.values()].flatMap((n) => n.replies ?? []);
+    const silent = replies.filter((x) => !x.note);
+    console.log(`${r.name}: ${r.nodes.size} positions, ${mine} with your move (${noNote} without a note), ${replies.length} opponent replies (${silent.length} without a note)`);
+    for (const x of silent) console.error(`  reply without a note: ${x.path}`);
+    bad += noNote + silent.length;
   } catch (e) { console.error(String(e)); bad++; }
 }
 process.exit(bad ? 1 : 0);
