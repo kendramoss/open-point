@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>open-point</title>
+    <meta name="description" content="Learn chess openings, starting from the basics." />
+  </head>
+  <body>
+    <header class="top">
+      <h1>open-point</h1>
+      <p class="tagline">Learn the opening, one move at a time.</p>
+    </header>
+
+    <main class="layout">
+      <section class="board-col">
+        <div class="material" id="material-top"></div>
+        <div class="board-wrap">
+          <div id="board" class="board"></div>
+          <div id="promotion" class="promotion cg-wrap" hidden></div>
+        </div>
+        <div class="material" id="material-bottom"></div>
+
+        <div class="controls" role="toolbar" aria-label="Board controls">
+          <button data-action="first" title="Start (Home)" aria-label="Go to start">⏮</button>
+          <button data-action="prev" title="Back (←)" aria-label="Back one move">◀</button>
+          <button data-action="next" title="Forward (→)" aria-label="Forward one move">▶</button>
+          <button data-action="last" title="End (End)" aria-label="Go to last move">⏭</button>
+          <span class="sep"></span>
+          <button data-action="takeback" title="Take back the last move">Take back</button>
+          <button data-action="flip" title="Flip board (F)">Flip</button>
+          <button data-action="new" title="New game">New game</button>
+        </div>
+      </section>
+
+      <aside class="panel">
+        <div class="status-box">
+          <div id="status" class="status" aria-live="polite"></div>
+          <div id="opening" class="opening"></div>
+        </div>
+
+        <div class="tabs" role="tablist">
+          <button role="tab" data-tab="moves" aria-selected="true">Moves</button>
+          <button role="tab" data-tab="openings" aria-selected="false">Openings</button>
+        </div>
+
+        <div id="tab-moves" role="tabpanel">
+          <div id="moves" class="moves"></div>
+          <div class="row">
+            <button data-action="copy-pgn">Copy PGN</button>
+            <button data-action="copy-fen">Copy FEN</button>
+          </div>
+          <details id="load" class="load">
+            <summary>Load a FEN or PGN</summary>
+            <textarea id="load-text" rows="4" placeholder="Paste a FEN or a PGN here"></textarea>
+            <button data-action="load">Load</button>
+          </details>
+          <p class="hint">Tip: right-click squares to draw circles, right-drag to draw arrows. ← → to step through moves.</p>
+        </div>
+
+        <div id="tab-openings" role="tabpanel" hidden>
+          <p class="hint">Grouped by how hard they are to learn. The Elo ranges are a guide (Chess.com rapid). Pick one to step through it.</p>
+          <div id="catalog"></div>
+        </div>
+      </aside>
+    </main>
+
+    <div id="toast" class="toast" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
