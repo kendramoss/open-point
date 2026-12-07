@@ -147,7 +147,7 @@ export class Trainer {
   private renderHead() {
     if (this.mode === 'learn') {
       const lesson = lessonsOf(this.rep)[this.lineIndex];
-      this.headEl.innerHTML = `<strong>${lesson.name}</strong> <span class="muted nowrap">· ${this.lineIndex + 1} of ${this.lines.length}</span>`;
+      this.headEl.innerHTML = `<strong>${lesson.name}</strong> <span class="muted nowrap">· ${this.lineIndex + 1} of ${this.lines.length}</span> <span class="lvl lvl-${lesson.level.id}" title="${lesson.level.label}, about ${lesson.level.elo} Elo">${lesson.level.elo}</span>`;
     } else this.headEl.innerHTML = `<strong>${this.rep.name}</strong> <span class="muted nowrap">· Surprise me</span>`;
   }
 

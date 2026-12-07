@@ -262,21 +262,32 @@ function showTab(id: Tab) {
 // ---------- progress: success rate per opening and per lesson ----------
 
 const showAllLessons = new Set<string>();
+let levelFilter = 'all'; // a tier id, or 'all'
+const levelChip = (t: { id: string; label: string; elo: string }) =>
+  `<span class="lvl lvl-${t.id}" title="${t.label}, about ${t.elo} Elo">${t.elo}</span>`;
 const pct = (t: Tally | null) => (t ? `${rate(t)}%` : '–');
 const rateClass = (t: Tally | null) => (!t ? 'none' : rate(t) >= 80 ? 'good' : rate(t) >= 50 ? 'ok' : 'bad');
 
 function renderProgress() {
   const root = $('#progress');
-  root.innerHTML = repertoires()
+  const filters = `
+    <div class="lvl-filter" role="radiogroup" aria-label="Level">
+      <button role="radio" data-level="all" aria-checked="${levelFilter === 'all'}">All</button>
+      ${TIERS.map((t) => `<button role="radio" data-level="${t.id}" aria-checked="${levelFilter === t.id}" class="lvl-btn lvl-${t.id}">${t.elo}</button>`).join('')}
+    </div>
+    <p class="muted small">Elo level of each lesson. You are about ${MY_RATING}.</p>`;
+  root.innerHTML = filters + repertoires()
     .map((r) => {
       const all = repTally(r.id);
       const lessons = lessonsOf(r).map((l) => ({ l, t: tally(r.id, l.id) }));
       const tried = lessons.filter((x) => x.t);
-      const shown = showAllLessons.has(r.id) ? lessons : tried;
+      const atLevel = (x: { l: { level: { id: string } } }) => levelFilter === 'all' || x.l.level.id === levelFilter;
+      const shown = (showAllLessons.has(r.id) || levelFilter !== 'all' ? lessons : tried).filter(atLevel);
       const surprise = tally(r.id, SURPRISE);
-      const row = (name: string, t: Tally | null, start: string) => `
+      const row = (name: string, t: Tally | null, start: string, level = '') => `
         <button class="lesson-row" data-start="${start}">
           <span class="lesson-name">${escapeHtml(name)}</span>
+          <span class="lesson-lvl">${level}</span>
           <span class="lesson-runs muted">${t ? `${t.runs}×` : ''}</span>
           <span class="rate rate-${rateClass(t)}">${pct(t)}</span>
         </button>`;
@@ -288,13 +299,23 @@ function renderProgress() {
           </header>
           <p class="muted small">${tried.length} of ${lessons.length} lessons tried${all ? ` · ${all.right} of ${all.asked} moves right first time` : ''}</p>
           <div class="lesson-list">
-            ${shown.map(({ l, t }) => row(`${l.index + 1}. ${l.name}`, t, `${r.id}:${l.index}`)).join('')}
-            ${surprise ? row('Surprise me', surprise, `${r.id}:surprise`) : ''}
+            ${shown.map(({ l, t }) => row(`${l.index + 1}. ${l.name}`, t, `${r.id}:${l.index}`, levelChip(l.level))).join('')}
+            ${surprise && levelFilter === 'all' ? row('Surprise me', surprise, `${r.id}:surprise`) : ''}
+            ${levelFilter !== 'all' && !shown.length ? '<p class="muted small">No lessons at this level.</p>' : ''}
           </div>
-          <button class="link" data-all="${r.id}">${showAllLessons.has(r.id) ? 'Show tried only' : `Show all ${lessons.length} lessons`}</button>
+          ${
+            levelFilter === 'all'
+              ? `<button class="link" data-all="${r.id}">${showAllLessons.has(r.id) ? 'Show tried only' : `Show all ${lessons.length} lessons`}</button>`
+              : ''
+          }
         </section>`;
     })
     .join('');
+  for (const b of root.querySelectorAll<HTMLElement>('[data-level]'))
+    b.onclick = () => {
+      levelFilter = b.dataset.level!;
+      renderProgress();
+    };
   for (const b of root.querySelectorAll<HTMLElement>('[data-all]'))
     b.onclick = () => {
       const id = b.dataset.all!;

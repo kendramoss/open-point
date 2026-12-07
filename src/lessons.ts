@@ -12,6 +12,7 @@ import { Chess } from 'chess.js';
 import * as store from './store.ts';
 import { linesOf, type Repertoire } from './repertoire.ts';
 import { nameFor, openingsLoaded } from './openings.ts';
+import { OPENINGS, TIERS, type Tier } from './catalog.ts';
 
 export const SURPRISE = 'surprise';
 
@@ -21,6 +22,27 @@ export interface Lesson {
   name: string;
   moves: string[];
   namedAt: number; // ply count where the name was matched
+  level: Tier; // how hard, as an Elo range
+}
+
+/**
+ * A lesson's level: the level of its opening in the catalog (by name), raised
+ * if the lesson is long or full of captures and checks you must remember.
+ */
+function levelOf(fullName: string, moves: string[], side: 'white' | 'black'): Tier {
+  // 1 per move of yours, +1 for each of your captures and checks
+  const c = new Chess();
+  let load = 0;
+  moves.forEach((m, i) => {
+    const mv = c.move(m);
+    if ((i % 2 === 0) === (side === 'white')) load += 1 + (mv.captured || mv.san.includes('+') ? 1 : 0);
+  });
+  const byLoad = load <= 3 ? 0 : load <= 5 ? 1 : load <= 7 ? 2 : 3;
+  const match = OPENINGS.map((o) => ({ o, name: o.name.replace(/\s*\(.*\)$/, '') }))
+    .filter((x) => fullName.startsWith(x.name))
+    .sort((a, b) => b.name.length - a.name.length)[0];
+  const byName = match ? TIERS.findIndex((t) => t.id === match.o.tier) : 0;
+  return TIERS[Math.max(byLoad, byName)];
 }
 
 export interface Tally {
@@ -66,7 +88,8 @@ export function lessonsOf(rep: Repertoire): Lesson[] {
     let name = named?.name ?? '';
     // "Italian Game: Giuoco Piano" inside the Italian Game repertoire: drop the repeated part.
     if (name.startsWith(`${rep.name}: `)) name = name.slice(rep.name.length + 2);
-    return { index, id: lineId(l.moves), name, moves: l.moves, namedAt: named?.ply ?? 0 };
+    const level = levelOf(named?.name ?? '', l.moves, rep.side);
+    return { index, id: lineId(l.moves), name, moves: l.moves, namedAt: named?.ply ?? 0, level };
   });
   const groups = new Map<string, Lesson[]>();
   for (const l of raw) {
