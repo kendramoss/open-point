@@ -18,24 +18,28 @@
 body { margin: 0; }
 button { font: inherit; color: inherit; cursor: pointer; }
 
-.top { padding: 16px 24px 0; display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+.top { padding: 16px 24px 0; display: flex; justify-content: center; align-items: baseline; gap: 16px; flex-wrap: wrap; }
 .top h1 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
 .tagline { margin: 0; color: var(--muted); font-size: 14px; }
 
 .layout {
   display: grid;
-  grid-template-columns: minmax(280px, 640px) minmax(280px, 400px);
+  /* board column sized to fit the window height; both columns centered as one block */
+  grid-template-columns: max(280px, min(640px, calc(100vh - 190px))) minmax(280px, 400px);
+  justify-content: center;
   gap: 24px;
   padding: 16px 24px 32px;
   align-items: start;
 }
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; padding: 12px; }
+  .layout .board-col { width: min(100%, calc(100vh - 190px)); justify-self: center; }
+  .panel { width: 100%; max-width: 640px; justify-self: center; }
 }
 
 /* board */
 /* fit the board, both material rows and the controls inside the window */
-.board-col { width: min(100%, calc(100vh - 190px)); min-width: 280px; }
+.board-col { width: 100%; min-width: 280px; }
 .board-wrap { position: relative; width: 100%; aspect-ratio: 1; }
 .board { width: 100%; height: 100%; }
 .material { min-height: 26px; padding: 3px 2px; font-size: 18px; line-height: 20px; color: var(--muted); }
