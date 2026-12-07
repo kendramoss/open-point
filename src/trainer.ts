@@ -130,12 +130,7 @@ export class Trainer {
     this.host.game.reset();
     this.host.setOrientation(this.rep.side);
     this.renderHead();
-    this.say(
-      this.mode === 'learn'
-        ? 'Play the move shown by the blue arrow, and read why.'
-        : 'Play your opening. No hints this time, and expect surprises.',
-      'info',
-    );
+    if (this.mode === 'surprise') this.say('No hints. Play your opening.', 'info');
     this.next();
   }
 
@@ -216,7 +211,7 @@ export class Trainer {
         const right = new Chess(before).move(node.mine.san);
         this.host.setShapes([{ orig: right.from, dest: right.to, brush: 'blue' }]);
         this.say(
-          `<b>${played.san}</b> is not your plan. Here you play <b>${node.mine.san}</b>. ${node.mine.note ?? ''} Try it.`,
+          `<b>${played.san}</b> is not your plan. Play <b>${node.mine.san}</b>. ${node.mine.note ?? ''}`,
           'bad',
         );
         this.host.render(); // puts the piece back
@@ -293,7 +288,7 @@ export class Trainer {
             this.offScript = true;
             this.routineShown = false;
             this.say(
-              `They played <b>${san}</b>. This is <b>not</b> in your plan. Don't panic: use the four questions.`,
+              `They played <b>${san}</b>, not in your plan. Use the four questions.`,
               'them',
             );
           } else {
@@ -357,13 +352,11 @@ export class Trainer {
         <li><b>Can I take something for free?</b><span class="answer" hidden>${q3.text}</span></li>
         <li><b>If not: develop a piece toward the centre, or castle.</b></li>
       </ol>
-      <p class="muted small">Think about each one, then check your answers. You can play any move.</p>
       <button class="primary" data-reveal>Show answers</button>`;
     this.scrollIntoView(this.routineEl);
 
     this.routineEl.querySelector<HTMLElement>('[data-reveal]')!.onclick = (e) => {
       (e.currentTarget as HTMLElement).hidden = true;
-      this.routineEl.querySelector<HTMLElement>('.small')!.hidden = true;
       for (const a of this.routineEl.querySelectorAll<HTMLElement>('.answer')) a.hidden = false;
       const shapes = [...q1.shapes, ...q2.shapes, ...q3.shapes];
       this.host.setShapes(shapes);

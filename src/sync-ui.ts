@@ -61,7 +61,7 @@ export class SyncUI {
     const qr = nothing || phone ? null : await transfer.qrSvg(link);
 
     const send = nothing
-      ? `<p>Nothing to send from this device yet. Practise a line first, or get progress from another device below.</p>`
+      ? `<p>Nothing to send yet.</p>`
       : `
         <ul class="progress-list">${p
           .map((x) => `<li><b>${esc(x.name)}</b>: ${x.learned} of ${x.total} learned${x.line ? ` · on line ${x.line}` : ''}</li>`)
@@ -73,9 +73,8 @@ export class SyncUI {
               ? `<li>On your phone, open open-point in <b>Safari or Chrome</b>.</li>
                  <li>Press <b>Sync devices</b>, then <b>Scan QR code</b>, and point it at this code.</li>`
               : `<li>Press <b>${canShare ? 'Share link' : 'Copy link'}</b> and send it to yourself.</li>
-                 <li>Open it in <b>Chrome or Safari</b> on the other device, not inside another app.</li>`
+                 <li>Open it in <b>Chrome or Safari</b>.</li>`
           }
-          <li>Done. Where both devices practised the same position, the newer result is kept.</li>
         </ol>
         <div class="row tight">
           ${canShare ? '<button class="primary" data-s="share">Share link</button>' : ''}
@@ -85,10 +84,9 @@ export class SyncUI {
           <label for="sync-link">Copy this link${phone ? ' (press and hold)' : ' (Ctrl+C)'}:</label>
           <textarea id="sync-link" rows="3" readonly>${esc(link)}</textarea>
         </div>
-        <p class="muted small">The link holds your progress. Send it only to yourself.</p>
         ${
           transfer.isLocalCopy()
-            ? `<p class="tip">This is the test copy on this computer. The link opens the live site (${esc(transfer.LIVE_URL)}), which keeps its own progress. Use the live site on this computer too, so both devices share one copy.</p>`
+            ? `<p class="tip">Test copy: this link opens the live site.</p>`
             : ''
         }`;
 
@@ -101,12 +99,9 @@ export class SyncUI {
     const getSection = `
       <section>
         <h3>Get progress from another device</h3>
-        <p>On the other device, open open-point and press <b>Sync devices</b>. ${
-          canScan ? 'Then scan the code it shows:' : 'Then send the link here.'
-        }</p>
         ${canScan ? '<button class="primary" data-s="scan">Scan QR code</button>' : ''}
         <form class="paste" data-s="paste">
-          <label for="sync-paste">Or paste a sync link here:</label>
+          <label for="sync-paste">Or paste a link:</label>
           <div class="row tight">
             <input id="sync-paste" type="url" placeholder="https://…#sync=…" autocomplete="off" />
             <button type="submit">Add</button>
@@ -145,9 +140,8 @@ export class SyncUI {
   private async scan() {
     this.show(`
       <h3>Scan the QR code</h3>
-      <p>Point your camera at the code on your other device's screen.</p>
       <div class="scan-view"><video playsinline muted></video></div>
-      <p class="scan-msg muted small" role="status">Starting the camera… If your browser asks, allow the camera.</p>
+      <p class="scan-msg muted small" role="status">Starting camera…</p>
       <button data-s="back">Cancel</button>`);
     const msg = this.dialog.querySelector<HTMLElement>('.scan-msg')!;
     this.dialog.querySelector<HTMLElement>('[data-s=back]')!.onclick = () => {
@@ -241,13 +235,10 @@ export class SyncUI {
         return `<li><b>${esc(a.name)}</b>: ${learned}${line}</li>`;
       })
       .join('');
-    const tip = isPhone()
-      ? `<p class="tip">If this page opened inside another app (WhatsApp, Instagram, a QR scanner), the progress was saved there, not in your usual browser. Open the link in Chrome or Safari instead.</p>`
-      : '';
     this.show(
       r.changed
-        ? `<h3>Progress added to this device</h3><ul class="progress-list">${lines}</ul>${tip}`
-        : `<h3>Already up to date</h3><p>This device already had everything in that link.</p><ul class="progress-list">${lines}</ul>${tip}`,
+        ? `<h3>Progress added</h3><ul class="progress-list">${lines}</ul>`
+        : `<h3>Already up to date</h3><ul class="progress-list">${lines}</ul>`,
       true,
     );
   }

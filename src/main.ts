@@ -167,7 +167,7 @@ function renderOpening() {
   const fens = game.line.slice(0, game.cursor).map((p) => p.fen);
   const named = nameFor(fens);
   if (!named) {
-    el.innerHTML = game.cursor ? '<span class="muted">Unnamed position</span>' : '<span class="muted">Starting position</span>';
+    el.innerHTML = ''; // no name to show
     return;
   }
   el.innerHTML = `<span class="eco">${named.eco}</span> ${escapeHtml(named.name)}`;
@@ -226,7 +226,6 @@ function renderCatalog() {
     section.innerHTML = `
       <header>
         <h3>${tier.label} <span class="elo">${tier.elo} Elo</span>${tier.id === mine.id ? '<span class="badge">Your level</span>' : ''}</h3>
-        <p>${tier.about}</p>
       </header>`;
     for (const o of OPENINGS.filter((x) => x.tier === tier.id)) {
       const card = document.createElement('button');
@@ -332,9 +331,8 @@ function renderTrainPicker() {
         <button class="opening-card rep-card" data-rep="${r.id}">
           <span class="card-top"><strong>${escapeHtml(r.name)}</strong>
           <span class="side side-${r.side}">${r.side === 'white' ? 'as White' : 'as Black'}</span></span>
-          <span class="idea">${escapeHtml(r.summary)}</span>
           <span class="progress"><span style="width:${pct}%"></span></span>
-          <span class="idea">${learned} of ${mine.length} positions learned</span>
+          <span class="idea">${learned} of ${mine.length} learned</span>
         </button>`;
     })
     .join('');
@@ -343,13 +341,7 @@ function renderTrainPicker() {
       <button role="radio" data-mode="learn" aria-checked="${trainMode === 'learn'}">Learn</button>
       <button role="radio" data-mode="surprise" aria-checked="${trainMode === 'surprise'}">Surprise me</button>
     </div>
-    <p class="hint">${
-      trainMode === 'learn'
-        ? 'The computer sticks to your plan and shows each move with the reason for it.'
-        : 'No hints. The computer plays the replies people at your level play, brings back the ones you got wrong, and sometimes plays a move that is not in your plan.'
-    }</p>
-    ${cards}
-    <p class="hint">How often each reply comes up is estimated for players rated about 400–1000.</p>`;
+    ${cards}`;
   for (const b of root.querySelectorAll<HTMLElement>('[data-mode]'))
     b.onclick = () => {
       trainMode = b.dataset.mode as Mode;
