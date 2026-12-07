@@ -16,6 +16,7 @@ Openings taught as a **tree of likely replies**, not one line, so a different mo
 - **The four questions** for off-script moves: what does their move attack? Is any of my pieces hanging? Can I take something for free? If not, develop or castle. Check your answers to see arrows on the board and up to three good moves (checked by Stockfish).
 - Your reply is graded by Stockfish and by the basic opening rules (no side-pawn pushes, no early queen, don't move the same piece twice).
 - Progress per position (spaced repetition) and a success rate per lesson, saved on each device.
+- **Review**: load your latest Chess.com games by username (public API, no key) or paste a PGN. Stockfish runs in your browser, so reviews are free and unlimited: accuracy, blunders/mistakes/inaccuracies, where you left your repertoire, and the better move on the board for each mistake.
 - **Sync devices**: connect each device once with a GitHub token (gist permission only). Progress is kept in one private gist in your own GitHub account, and every device syncs by itself: on opening, a few seconds after you practise, and when you come back to the tab. A connected device can show a **Connect another device** code, so the others don't need the token typed in. Newer entries win; lesson scores are kept per device, so they add up. Without GitHub, a one-time link or QR code still works.
 
 The reply weights are estimates for players rated about 400–1000. They will be replaced with Lichess explorer numbers.

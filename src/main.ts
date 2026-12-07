@@ -17,6 +17,7 @@ import { warmUp } from './engine.ts';
 import * as store from './store.ts';
 import { SyncUI } from './sync-ui.ts';
 import * as cloud from './cloud.ts';
+import { ReviewUI } from './review-ui.ts';
 import { lessonsOf, tally, repTally, rate, SURPRISE, type Tally } from './lessons.ts';
 
 const MY_RATING = 450; // TODO: read from Chess.com (step 6)
@@ -124,6 +125,7 @@ function render() {
   renderMoves();
   renderOpening();
   renderMaterial(chess);
+  reviewUI?.sync(); // a game under review marks the move on the board
 }
 
 function renderStatus(chess: Chess, turn: string) {
@@ -250,7 +252,7 @@ function renderCatalog() {
   }
 }
 
-type Tab = 'moves' | 'openings' | 'train' | 'progress';
+type Tab = 'moves' | 'openings' | 'train' | 'progress' | 'review';
 
 function showTab(id: Tab) {
   for (const t of document.querySelectorAll<HTMLElement>('[data-tab]')) {
@@ -259,6 +261,7 @@ function showTab(id: Tab) {
     $(`#tab-${t.dataset.tab}`).hidden = !on;
   }
   if (id === 'progress') renderProgress();
+  if (id === 'review') reviewUI?.show();
 }
 
 // ---------- progress: success rate per opening and per lesson ----------
@@ -436,6 +439,11 @@ const host = {
     cg.setAutoShapes(shapes.map((s) => ({ orig: s.orig, dest: s.dest, brush: s.brush }))),
 };
 
+// ---------- review ----------
+
+// eslint-disable-next-line prefer-const
+var reviewUI: ReviewUI | undefined; // var: render() can run before this line
+
 /** Ends the drill (or its end card) if one is open. */
 function leaveDrill() {
   trainer?.stop();
@@ -455,6 +463,8 @@ function startDrill(id: string, lesson?: number) {
   // On a phone, bring the board and the coach messages under it into view.
   if (matchMedia('(max-width: 600px)').matches) $('.board-col').scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
+
+reviewUI = new ReviewUI($('#review'), { ...host, leaveDrill });
 
 // ---------- sync between devices ----------
 

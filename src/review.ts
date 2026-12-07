@@ -1,0 +1,254 @@
+// Game review: Stockfish in your browser goes through every move of a game.
+// No account and no limit: it all runs on your device.
+//
+// Each move is graded by how much it lowered your chance of winning (the
+// same idea Lichess uses): 15+ points lost is a blunder, 10+ a mistake,
+// 5+ an inaccuracy. Accuracy per move comes from the same loss, averaged
+// over the game.
+//
+// Games come from the Chess.com public API (no key needed) or a pasted PGN.
+// Reviews are kept on this device so a game is only analysed once.
+
+import { Chess } from 'chess.js';
+import { analyse } from './engine.ts';
+import { repertoires } from './repertoire.ts';
+import { positionKey } from './game.ts';
+
+export const DEPTH = 14;
+
+export type Grade = 'best' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
+
+export interface MoveReview {
+  ply: number; // 1 = White's first move
+  san: string;
+  from: string;
+  to: string;
+  color: 'w' | 'b';
+  grade: Grade;
+  drop: number; // winning chance lost, 0–100
+  best?: { san: string; from: string; to: string };
+  cpBefore: number; // White's view, centipawns (mate = ±10000)
+  cpAfter: number;
+}
+
+export interface GameInfo {
+  id: string;
+  pgn: string;
+  white: string;
+  black: string;
+  whiteElo?: string;
+  blackElo?: string;
+  result: string; // 1-0, 0-1, 1/2-1/2, *
+  date?: string;
+  url?: string;
+  timeClass?: string;
+}
+
+export interface Review {
+  id: string;
+  moves: MoveReview[];
+  accuracy: { w: number; b: number };
+}
+
+// ---------- maths ----------
+
+/** White's chance of winning, 0–100, from White's score in centipawns. */
+export function winChance(cp: number): number {
+  if (cp >= 9000) return 100;
+  if (cp <= -9000) return 0;
+  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+}
+
+const moveAccuracy = (drop: number) => Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 3.1669));
+
+function gradeFor(drop: number, isBest: boolean): Grade {
+  if (isBest) return 'best';
+  if (drop >= 15) return 'blunder';
+  if (drop >= 10) return 'mistake';
+  if (drop >= 5) return 'inaccuracy';
+  return 'good';
+}
+
+export const GRADE_MARK: Record<Grade, string> = { best: '★', good: '', inaccuracy: '?!', mistake: '?', blunder: '??' };
+export const GRADE_NAME: Record<Grade, string> = {
+  best: 'Best move',
+  good: 'Good move',
+  inaccuracy: 'Inaccuracy',
+  mistake: 'Mistake',
+  blunder: 'Blunder',
+};
+
+// ---------- reading games ----------
+
+function hash(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+}
+
+/** Reads a PGN. Throws a plain message if it isn't one. */
+export function parseGame(pgn: string, extra: Partial<GameInfo> = {}): GameInfo {
+  const c = new Chess();
+  try {
+    c.loadPgn(pgn.trim());
+  } catch {
+    throw new Error('That is not a PGN. On Chess.com: open the game, press Share, then copy the PGN.');
+  }
+  const h = c.getHeaders();
+  if (!c.history().length) throw new Error('That game has no moves.');
+  const moves = c.history().join(' ');
+  return {
+    id: hash(`${h.FEN ?? ''}|${moves}`),
+    pgn: pgn.trim(),
+    white: h.White ?? 'White',
+    black: h.Black ?? 'Black',
+    whiteElo: h.WhiteElo,
+    blackElo: h.BlackElo,
+    result: h.Result ?? '*',
+    date: h.Date?.replace(/\./g, '-'),
+    url: h.Link,
+    ...extra,
+  };
+}
+
+interface ChessComGame {
+  pgn?: string;
+  url: string;
+  end_time: number;
+  time_class: string;
+  rules: string;
+}
+
+/** Your latest Chess.com games, newest first (last two months). */
+export async function chessComGames(username: string): Promise<GameInfo[]> {
+  const user = encodeURIComponent(username.trim().toLowerCase());
+  const get = async <T>(url: string): Promise<T> => {
+    let res: Response;
+    try {
+      res = await fetch(url);
+    } catch {
+      throw new Error('Could not reach Chess.com. Check your connection, or paste the PGN below.');
+    }
+    if (res.status === 404) throw new Error(`No Chess.com player called "${username}".`);
+    if (!res.ok) throw new Error(`Chess.com error ${res.status}. Try again later, or paste the PGN below.`);
+    return res.json() as Promise<T>;
+  };
+  const { archives } = await get<{ archives: string[] }>(`https://api.chess.com/pub/player/${user}/games/archives`);
+  const months = archives.slice(-2).reverse();
+  const out: GameInfo[] = [];
+  for (const m of months) {
+    const { games } = await get<{ games: ChessComGame[] }>(m);
+    for (const g of games.filter((x) => x.rules === 'chess' && x.pgn).sort((a, b) => b.end_time - a.end_time)) {
+      try {
+        out.push(parseGame(g.pgn!, { url: g.url, timeClass: g.time_class, date: new Date(g.end_time * 1000).toLocaleDateString() }));
+      } catch {
+        /* skip a game that won't read */
+      }
+    }
+    if (out.length >= 30) break;
+  }
+  return out.slice(0, 30);
+}
+
+// ---------- reviewing ----------
+
+const CACHE = 'open-point:review:';
+
+export function cached(id: string): Review | null {
+  try {
+    return JSON.parse(localStorage.getItem(CACHE + id) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+/** Score of a position from White's view, plus the best move there. */
+async function evaluate(fen: string): Promise<{ cp: number; best?: string }> {
+  const c = new Chess(fen);
+  const white = c.turn() === 'w';
+  if (c.isCheckmate()) return { cp: white ? -10000 : 10000 };
+  if (c.isDraw() || c.isStalemate()) return { cp: 0 };
+  const [line] = await analyse(fen, { depth: DEPTH });
+  if (!line) return { cp: 0 };
+  return { cp: white ? line.score : -line.score, best: line.pv[0] };
+}
+
+/**
+ * Goes through every move. `onProgress(done, total)` after each position.
+ * `cancelled()` is checked between positions so leaving stops the work.
+ */
+export async function review(
+  game: GameInfo,
+  onProgress: (done: number, total: number) => void,
+  cancelled: () => boolean,
+): Promise<Review | null> {
+  const hit = cached(game.id);
+  if (hit) return hit;
+  const c = new Chess();
+  c.loadPgn(game.pgn);
+  const history = c.history({ verbose: true });
+  const fens = [history[0]?.before ?? c.fen(), ...history.map((m) => m.after)];
+  const evals: { cp: number; best?: string }[] = [];
+  for (let i = 0; i < fens.length; i++) {
+    if (cancelled()) return null;
+    evals.push(await evaluate(fens[i]));
+    onProgress(i + 1, fens.length);
+  }
+  const moves: MoveReview[] = history.map((m, i) => {
+    const before = evals[i];
+    const after = evals[i + 1];
+    const sign = m.color === 'w' ? 1 : -1;
+    const drop = Math.max(0, sign * (winChance(before.cp) - winChance(after.cp)));
+    const uci = m.from + m.to + (m.promotion ?? '');
+    let best: MoveReview['best'];
+    if (before.best) {
+      const b = new Chess(fens[i]).move({ from: before.best.slice(0, 2), to: before.best.slice(2, 4), promotion: before.best[4] });
+      best = { san: b.san, from: b.from, to: b.to };
+    }
+    return {
+      ply: i + 1,
+      san: m.san,
+      from: m.from,
+      to: m.to,
+      color: m.color,
+      grade: gradeFor(drop, before.best === uci),
+      drop: Math.round(drop * 10) / 10,
+      best,
+      cpBefore: before.cp,
+      cpAfter: after.cp,
+    };
+  });
+  const avg = (color: 'w' | 'b') => {
+    const mine = moves.filter((m) => m.color === color);
+    return mine.length ? Math.round(mine.reduce((a, m) => a + moveAccuracy(m.drop), 0) / mine.length) : 0;
+  };
+  const result: Review = { id: game.id, moves, accuracy: { w: avg('w'), b: avg('b') } };
+  try {
+    localStorage.setItem(CACHE + game.id, JSON.stringify(result));
+  } catch {
+    /* storage full: the review still shows, it just isn't kept */
+  }
+  return result;
+}
+
+/** Where the game left your repertoire, if it was one of yours. */
+export function repertoireNote(game: GameInfo, side: 'white' | 'black'): string | null {
+  const rep = repertoires().find((r) => r.side === side);
+  if (!rep) return null;
+  const c = new Chess();
+  c.loadPgn(game.pgn);
+  const history = c.history({ verbose: true });
+  const mine = side === 'white' ? 'w' : 'b';
+  for (let i = 0; i < history.length; i++) {
+    const m = history[i];
+    const node = rep.nodes.get(positionKey(m.before));
+    const moveNo = `${Math.floor(i / 2) + 1}${m.color === 'w' ? '.' : '…'}`;
+    if (m.color === mine) {
+      if (!node?.mine) return i === 0 ? null : `Your plan (${rep.name}) ran out after move ${moveNo.replace(/[.…]$/, '')}.`;
+      if (node.mine.san !== m.san) return `You left your plan at ${moveNo}${m.san}. Your plan plays ${moveNo}${node.mine.san}.`;
+    } else if (!node?.replies?.some((r) => r.san === m.san)) {
+      return i === 0 ? null : `They left your plan at ${moveNo}${m.san}. Practise this with Surprise me.`;
+    }
+  }
+  return `The whole game stayed inside your plan (${rep.name}).`;
+}
