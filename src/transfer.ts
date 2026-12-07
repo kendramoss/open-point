@@ -11,6 +11,7 @@
 import * as store from './store.ts';
 import { repertoires } from './repertoire.ts';
 import { WAIT } from './srs.ts';
+import type { Tally } from './lessons.ts';
 
 const EPOCH = Date.UTC(2026, 0, 1);
 const MINUTE = 60_000;
@@ -43,6 +44,7 @@ interface Payload {
   v: 1;
   l: Record<string, [index: number, minute: number]>; // which Learn line you are on
   s: Record<string, string>; // practised positions, packed, base64url
+  c?: Record<string, [runs: number, right: number, asked: number, lastRight: number, lastAsked: number, minute: number]>; // lesson scores, by rep|lesson|device
 }
 
 export interface Summary {
@@ -58,6 +60,10 @@ export async function makeLink(): Promise<Summary> {
   for (const [key, e] of store.entries()) {
     const [kind, rep, pos] = key.split('|');
     if (kind === 'learn' && typeof e.v === 'number') payload.l[rep] = [e.v, toMin(e.t)];
+    if (kind === 'stat' && e.v) {
+      const t = e.v as Tally;
+      (payload.c ??= {})[key.slice(5)] = [t.runs, t.right, t.asked, t.lastRight, t.lastAsked, toMin(e.t)];
+    }
     if (kind === 'srs' && pos) {
       const box = (e.v as { box: number } | null)?.box ?? REMOVED;
       const m = toMin(e.t);
@@ -95,6 +101,8 @@ export async function receive(pasted?: string): Promise<{ changed: number } | { 
 
     const remote: Record<string, store.Entry> = {};
     for (const [rep, [index, m]] of Object.entries(p.l)) remote[`learn|${rep}`] = { v: index, t: fromMin(m) };
+    for (const [id, [runs, right, asked, lastRight, lastAsked, m]] of Object.entries(p.c ?? {}))
+      remote[`stat|${id}`] = { v: { runs, right, asked, lastRight, lastAsked } satisfies Tally, t: fromMin(m) };
 
     for (const r of repertoires()) {
       const bytes = p.s[r.id] ? unb64(p.s[r.id]) : null;

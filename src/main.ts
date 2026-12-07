@@ -16,6 +16,7 @@ import * as srs from './srs.ts';
 import { warmUp } from './engine.ts';
 import * as store from './store.ts';
 import { SyncUI } from './sync-ui.ts';
+import { lessonsOf, tally, repTally, rate, SURPRISE, type Tally } from './lessons.ts';
 
 const MY_RATING = 450; // TODO: read from Chess.com (step 6)
 
@@ -247,7 +248,7 @@ function renderCatalog() {
   }
 }
 
-type Tab = 'moves' | 'openings' | 'train';
+type Tab = 'moves' | 'openings' | 'train' | 'progress';
 
 function showTab(id: Tab) {
   for (const t of document.querySelectorAll<HTMLElement>('[data-tab]')) {
@@ -255,6 +256,59 @@ function showTab(id: Tab) {
     t.setAttribute('aria-selected', String(on));
     $(`#tab-${t.dataset.tab}`).hidden = !on;
   }
+  if (id === 'progress') renderProgress();
+}
+
+// ---------- progress: success rate per opening and per lesson ----------
+
+const showAllLessons = new Set<string>();
+const pct = (t: Tally | null) => (t ? `${rate(t)}%` : '–');
+const rateClass = (t: Tally | null) => (!t ? 'none' : rate(t) >= 80 ? 'good' : rate(t) >= 50 ? 'ok' : 'bad');
+
+function renderProgress() {
+  const root = $('#progress');
+  root.innerHTML = repertoires()
+    .map((r) => {
+      const all = repTally(r.id);
+      const lessons = lessonsOf(r).map((l) => ({ l, t: tally(r.id, l.id) }));
+      const tried = lessons.filter((x) => x.t);
+      const shown = showAllLessons.has(r.id) ? lessons : tried;
+      const surprise = tally(r.id, SURPRISE);
+      const row = (name: string, t: Tally | null, start: string) => `
+        <button class="lesson-row" data-start="${start}">
+          <span class="lesson-name">${escapeHtml(name)}</span>
+          <span class="lesson-runs muted">${t ? `${t.runs}×` : ''}</span>
+          <span class="rate rate-${rateClass(t)}">${pct(t)}</span>
+        </button>`;
+      return `
+        <section class="prog-rep">
+          <header class="prog-head">
+            <strong>${escapeHtml(r.name)}</strong>
+            <span class="rate rate-${rateClass(all)}">${pct(all)}</span>
+          </header>
+          <p class="muted small">${tried.length} of ${lessons.length} lessons tried${all ? ` · ${all.right} of ${all.asked} moves right first time` : ''}</p>
+          <div class="lesson-list">
+            ${shown.map(({ l, t }) => row(`${l.index + 1}. ${l.name}`, t, `${r.id}:${l.index}`)).join('')}
+            ${surprise ? row('Surprise me', surprise, `${r.id}:surprise`) : ''}
+          </div>
+          <button class="link" data-all="${r.id}">${showAllLessons.has(r.id) ? 'Show tried only' : `Show all ${lessons.length} lessons`}</button>
+        </section>`;
+    })
+    .join('');
+  for (const b of root.querySelectorAll<HTMLElement>('[data-all]'))
+    b.onclick = () => {
+      const id = b.dataset.all!;
+      if (!showAllLessons.delete(id)) showAllLessons.add(id);
+      renderProgress();
+    };
+  for (const b of root.querySelectorAll<HTMLElement>('[data-start]'))
+    b.onclick = () => {
+      if (training()) return flash('Press Stop to leave the drill first');
+      const [rep, what] = b.dataset.start!.split(':');
+      trainMode = what === 'surprise' ? 'surprise' : 'learn';
+      showTab('train');
+      startDrill(rep, what === 'surprise' ? undefined : Number(what));
+    };
 }
 
 // ---------- controls ----------
@@ -327,12 +381,13 @@ function renderTrainPicker() {
       const mine = [...r.nodes.entries()].filter(([, n]) => n.mine);
       const learned = mine.filter(([k]) => srs.isLearned(r.id, k)).length;
       const pct = Math.round((learned / mine.length) * 100);
+      const t = repTally(r.id);
       return `
         <button class="opening-card rep-card" data-rep="${r.id}">
           <span class="card-top"><strong>${escapeHtml(r.name)}</strong>
           <span class="side side-${r.side}">${r.side === 'white' ? 'as White' : 'as Black'}</span></span>
           <span class="progress"><span style="width:${pct}%"></span></span>
-          <span class="idea">${learned} of ${mine.length} learned</span>
+          <span class="idea">${learned} of ${mine.length} learned${t ? ` · ${rate(t)}% right` : ''}</span>
         </button>`;
     })
     .join('');
@@ -359,7 +414,7 @@ const host = {
     cg.setAutoShapes(shapes.map((s) => ({ orig: s.orig, dest: s.dest, brush: s.brush }))),
 };
 
-function startDrill(id: string) {
+function startDrill(id: string, lesson?: number) {
   const rep = repertoires().find((r) => r.id === id)!;
   warmUp();
   trainer = new Trainer(rep, trainMode, host, $('#train-root'), () => {
@@ -367,7 +422,8 @@ function startDrill(id: string) {
     renderTrainPicker();
     render();
   });
-  trainer.start();
+  if (lesson !== undefined) trainer.startAt(lesson);
+  else trainer.start();
   // On a phone, bring the board and the coach messages under it into view.
   if (matchMedia('(max-width: 600px)').matches) $('.board-col').scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
@@ -386,10 +442,14 @@ $('#sync button').onclick = () => syncUI.open();
 // Progress that arrives from another device refreshes the opening cards.
 store.onChange((_keys, local) => {
   if (!local && !trainer) renderTrainPicker();
+  if (!$('#tab-progress').hidden) renderProgress();
 });
 
 renderCatalog();
 renderTrainPicker();
 render();
 syncUI.receive(); // if the page was opened from a sync link
-loadOpenings().then(render);
+loadOpenings().then(() => {
+  render();
+  if (!$('#tab-progress').hidden) renderProgress();
+});

@@ -12,6 +12,8 @@ import { Game, positionKey } from './game.ts';
 import { linesOf, type LearnLine, type Repertoire, type Reply } from './repertoire.ts';
 import * as srs from './srs.ts';
 import * as store from './store.ts';
+import { lessonsOf, record, tally, rate, SURPRISE } from './lessons.ts';
+import { loadOpenings } from './openings.ts';
 import { analyse } from './engine.ts';
 import {
   freeCaptures,
@@ -91,6 +93,7 @@ export class Trainer {
     this.endEl = root.querySelector('.endcard')!;
     root.querySelector<HTMLElement>('[data-train=restart]')!.onclick = () => this.start();
     root.querySelector<HTMLElement>('[data-train=stop]')!.onclick = () => this.stop();
+    loadOpenings().then(() => this.renderHead());
     if (mode === 'learn') {
       this.lines = linesOf(rep);
       this.lineIndex = (store.get<number>(learnKey(rep.id)) ?? 0) % this.lines.length;
@@ -142,8 +145,16 @@ export class Trainer {
   }
 
   private renderHead() {
-    const mode = this.mode === 'learn' ? `Learn · line ${this.lineIndex + 1} of ${this.lines.length}` : 'Surprise me';
-    this.headEl.innerHTML = `<strong>${this.rep.name}</strong> <span class="muted nowrap">· ${mode}</span>`;
+    if (this.mode === 'learn') {
+      const lesson = lessonsOf(this.rep)[this.lineIndex];
+      this.headEl.innerHTML = `<strong>${lesson.name}</strong> <span class="muted nowrap">· ${this.lineIndex + 1} of ${this.lines.length}</span>`;
+    } else this.headEl.innerHTML = `<strong>${this.rep.name}</strong> <span class="muted nowrap">· Surprise me</span>`;
+  }
+
+  /** Learn mode: start at a given lesson. */
+  startAt(index: number) {
+    this.setLine(index);
+    this.start();
   }
 
   private next() {
@@ -391,15 +402,19 @@ export class Trainer {
     const right = total - this.missed.size;
     const learn = this.mode === 'learn';
     const lastLine = learn && this.lineIndex === this.lines.length - 1;
-    const title = note ?? (this.offScript ? 'Off-script practice done' : 'Line done');
+    const title = note ?? (this.offScript ? 'Off-script practice done' : learn ? 'Lesson done' : 'Drill done');
     const score = total ? `You got ${right} of ${total} ${total === 1 ? 'move' : 'moves'} right first time.` : '';
+    const lessonId = learn ? lessonsOf(this.rep)[this.lineIndex].id : SURPRISE;
+    record(this.rep.id, lessonId, right, total);
+    const t = tally(this.rep.id, lessonId);
+    const overall = t && t.runs > 1 ? ` Overall: ${rate(t)}% over ${t.runs} tries.` : '';
     this.endEl.hidden = false;
     this.endEl.innerHTML = `
       <h4>${title}</h4>
-      <p>${score}${learn && lastLine ? ' That was the last line. Next starts again from line 1.' : ''}</p>
+      <p>${score}${overall}${learn && lastLine ? ' That was the last lesson. Next starts again from 1.' : ''}</p>
       <div class="row tight">
-        <button class="primary" data-end="next">${learn ? 'Next line' : 'Next drill'}</button>
-        <button data-end="again">${learn ? 'Practise this line again' : 'Back to openings'}</button>
+        <button class="primary" data-end="next">${learn ? 'Next lesson' : 'Next drill'}</button>
+        <button data-end="again">${learn ? 'Try again' : 'Back to openings'}</button>
       </div>`;
     this.endEl.querySelector<HTMLElement>('[data-end=next]')!.onclick = () => {
       if (learn) this.setLine(this.lineIndex + 1);

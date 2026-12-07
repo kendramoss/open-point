@@ -13,6 +13,9 @@ export function loadOpenings(): Promise<Table> {
   return loading;
 }
 
+/** True once the names have loaded. */
+export const openingsLoaded = () => table !== null;
+
 export interface Named {
   eco: string;
   name: string;

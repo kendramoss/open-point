@@ -284,3 +284,21 @@ section > button.primary[data-s=scan] { margin: 2px 0 12px; }
   .train-head button { padding: 6px 10px; }
 }
 .nowrap { white-space: nowrap; }
+
+/* progress tab */
+.prog-rep + .prog-rep { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.prog-head { display: flex; justify-content: space-between; align-items: center; font-size: 15px; }
+.prog-rep > p { margin: 2px 0 8px; }
+.lesson-list { display: flex; flex-direction: column; }
+.lesson-row {
+  display: grid; grid-template-columns: 1fr auto 3.2em; gap: 8px; align-items: center; text-align: left;
+  border: 0; border-bottom: 1px solid var(--line); background: none; padding: 9px 2px; font-size: 14px;
+}
+.lesson-row:hover { background: var(--accent-soft); }
+.lesson-runs { font-size: 12px; }
+.rate { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.rate-good { color: #15781b; }
+.rate-ok { color: #b86e00; }
+.rate-bad { color: #b42318; }
+.rate-none { color: var(--muted); font-weight: 400; }
+.prog-rep button.link { margin-top: 8px; }
