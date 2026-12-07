@@ -5,6 +5,8 @@ import type { Game } from './game.ts';
 import type { Square } from 'chess.js';
 import {
   chessComGames,
+  chessComGame,
+  chessComGameId,
   parseGame,
   review,
   cached,
@@ -92,8 +94,8 @@ export class ReviewUI {
       ${this.listError ? `<p class="paste-error">${esc(this.listError)}</p>` : ''}
       <div class="game-list">${rows}</div>
       <details class="other-way" ${this.games.length ? '' : 'open'}>
-        <summary>Paste a PGN</summary>
-        <textarea id="review-pgn" rows="5" placeholder="On Chess.com: open the game, press Share, then copy the PGN."></textarea>
+        <summary>Paste a game link or PGN</summary>
+        <textarea id="review-pgn" rows="5" placeholder="A Chess.com game link, or the PGN (on Chess.com: open the game, press Share, then PGN, then Copy)."></textarea>
         <p class="paste-error pgn-error" hidden></p>
         <button class="primary" data-r="pgn">Review</button>
       </details>`;
@@ -117,14 +119,24 @@ export class ReviewUI {
     };
     for (const b of this.root.querySelectorAll<HTMLElement>('[data-game]'))
       b.onclick = () => this.open(this.games.find((g) => g.id === b.dataset.game)!);
-    this.root.querySelector<HTMLElement>('[data-r=pgn]')!.onclick = () => {
+    this.root.querySelector<HTMLElement>('[data-r=pgn]')!.onclick = async (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
       const text = this.root.querySelector<HTMLTextAreaElement>('#review-pgn')!.value;
       const err = this.root.querySelector<HTMLElement>('.pgn-error')!;
+      err.hidden = true;
       try {
-        this.open(parseGame(text));
+        if (chessComGameId(text) && !text.includes('[Event')) {
+          // A link: fetch the game from your Chess.com history.
+          btn.disabled = true;
+          btn.textContent = 'Finding the game…';
+          const name = this.root.querySelector<HTMLInputElement>('#cc-user')!.value.trim() || this.user;
+          this.open(await chessComGame(text, name));
+        } else this.open(parseGame(text));
       } catch (x) {
         err.textContent = (x as Error).message;
         err.hidden = false;
+        btn.disabled = false;
+        btn.textContent = 'Review';
       }
     };
   }

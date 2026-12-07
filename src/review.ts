@@ -92,7 +92,7 @@ export function parseGame(pgn: string, extra: Partial<GameInfo> = {}): GameInfo 
   try {
     c.loadPgn(pgn.trim());
   } catch {
-    throw new Error('That is not a PGN. On Chess.com: open the game, press Share, then copy the PGN.');
+    throw new Error('That is not a PGN or a Chess.com game link. On Chess.com: open the game, press Share, then PGN, then Copy.');
   }
   const h = c.getHeaders();
   if (!c.history().length) throw new Error('That game has no moves.');
@@ -119,28 +119,39 @@ interface ChessComGame {
   rules: string;
 }
 
+export const BLOCKED_MSG =
+  'Could not reach Chess.com. Work and school Wi-Fi often block chess sites: try mobile data or home Wi-Fi. Or copy the PGN instead (on Chess.com: open the game, press Share, then PGN, then Copy) and paste it in the game box.';
+
+async function chessCom<T>(url: string, username: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url);
+  } catch {
+    throw new Error(BLOCKED_MSG);
+  }
+  if (res.status === 404) throw new Error(`No Chess.com player called "${username}".`);
+  if (!res.ok) throw new Error(`Chess.com error ${res.status}. Try again later, or paste the PGN in the game box.`);
+  return res.json() as Promise<T>;
+}
+
+const fromChessCom = (g: ChessComGame) =>
+  parseGame(g.pgn!, { url: g.url, timeClass: g.time_class, date: new Date(g.end_time * 1000).toLocaleDateString() });
+
+async function archivesOf(username: string): Promise<string[]> {
+  const user = encodeURIComponent(username.trim().toLowerCase());
+  const { archives } = await chessCom<{ archives: string[] }>(`https://api.chess.com/pub/player/${user}/games/archives`, username);
+  return archives;
+}
+
 /** Your latest Chess.com games, newest first (last two months). */
 export async function chessComGames(username: string): Promise<GameInfo[]> {
-  const user = encodeURIComponent(username.trim().toLowerCase());
-  const get = async <T>(url: string): Promise<T> => {
-    let res: Response;
-    try {
-      res = await fetch(url);
-    } catch {
-      throw new Error('Could not reach Chess.com. Check your connection, or paste the PGN below.');
-    }
-    if (res.status === 404) throw new Error(`No Chess.com player called "${username}".`);
-    if (!res.ok) throw new Error(`Chess.com error ${res.status}. Try again later, or paste the PGN below.`);
-    return res.json() as Promise<T>;
-  };
-  const { archives } = await get<{ archives: string[] }>(`https://api.chess.com/pub/player/${user}/games/archives`);
-  const months = archives.slice(-2).reverse();
+  const months = (await archivesOf(username)).slice(-2).reverse();
   const out: GameInfo[] = [];
   for (const m of months) {
-    const { games } = await get<{ games: ChessComGame[] }>(m);
+    const { games } = await chessCom<{ games: ChessComGame[] }>(m, username);
     for (const g of games.filter((x) => x.rules === 'chess' && x.pgn).sort((a, b) => b.end_time - a.end_time)) {
       try {
-        out.push(parseGame(g.pgn!, { url: g.url, timeClass: g.time_class, date: new Date(g.end_time * 1000).toLocaleDateString() }));
+        out.push(fromChessCom(g));
       } catch {
         /* skip a game that won't read */
       }
@@ -148,6 +159,24 @@ export async function chessComGames(username: string): Promise<GameInfo[]> {
     if (out.length >= 30) break;
   }
   return out.slice(0, 30);
+}
+
+/** The game id in a Chess.com game link (…/game/live/123, …/game/daily/123, …/live/game/123), or null. */
+export function chessComGameId(text: string): string | null {
+  const m = /chess\.com\/(?:[a-z]{2}\/)?(?:analysis\/)?(?:game\/(?:live|daily)|live\/game|daily\/game|game)\/(\d+)/i.exec(text);
+  return m ? m[1] : null;
+}
+
+/** Finds one of your games by its Chess.com link, searching your last 6 months. */
+export async function chessComGame(link: string, username: string): Promise<GameInfo> {
+  const id = chessComGameId(link)!;
+  const months = (await archivesOf(username)).slice(-6).reverse();
+  for (const m of months) {
+    const { games } = await chessCom<{ games: ChessComGame[] }>(m, username);
+    const g = games.find((x) => x.url.endsWith(`/${id}`) && x.pgn);
+    if (g) return fromChessCom(g);
+  }
+  throw new Error(`That game is not in ${username}'s last 6 months on Chess.com. Check the username above, or paste the PGN.`);
 }
 
 // ---------- reviewing ----------
