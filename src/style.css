@@ -322,3 +322,12 @@ section > button.primary[data-s=scan] { margin: 2px 0 12px; }
   .train-head .row { gap: 4px; flex-shrink: 0; }
   .train-head button { padding: 6px 8px; }
 }
+
+/* reasons: folded behind Why? on the right of each message, opening below it */
+.msg-main { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.why-btn {
+  flex-shrink: 0; border: 1px solid var(--line); background: var(--surface); border-radius: 999px;
+  padding: 2px 10px; font-size: 12px; color: var(--accent); min-height: 28px;
+}
+.why-btn[aria-expanded='true'] { background: var(--accent-soft); border-color: var(--accent); }
+.why-text { margin: 6px 0 0; padding-top: 6px; border-top: 1px dashed var(--line); color: var(--ink); }

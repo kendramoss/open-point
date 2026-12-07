@@ -37,6 +37,13 @@ export interface Host {
 }
 
 type Tone = 'them' | 'good' | 'bad' | 'info' | 'ok';
+/** A feed message. `why` (the reason for a move) stays folded until you press Why?. */
+interface Msg {
+  html: string;
+  tone: Tone;
+  why?: string;
+  open?: boolean;
+}
 
 const OFF_SCRIPT_CHANCE = 0.25;
 const REPLY_DELAY = 550;
@@ -64,7 +71,7 @@ export class Trainer {
   private asked = new Set<string>();
   private missed = new Set<string>();
 
-  private messages: { html: string; tone: Tone }[] = [];
+  private messages: Msg[] = [];
   private showAll = false;
   private prompt: number | null = null; // index of the "Play X" message in Learn mode
 
@@ -180,10 +187,11 @@ export class Trainer {
     if (hintsOn()) {
       const m = this.host.game.chess().move(san);
       this.host.setShapes([{ orig: m.from, dest: m.to, brush: 'blue' }]);
-      html = `Play <b>${san}</b>. ${note ?? ''}`;
+      html = `Play <b>${san}</b>.`;
     } else this.host.setShapes([]);
-    if (this.prompt !== null) this.update(this.prompt, html, 'info');
-    else this.prompt = this.say(html, 'info');
+    const why = hintsOn() ? note : undefined; // with hints off, the reason would give the move away
+    if (this.prompt !== null) this.update(this.prompt, html, 'info', why);
+    else this.prompt = this.say(html, 'info', why);
   }
 
   /** Learn mode: start at a given lesson. */
@@ -241,10 +249,10 @@ export class Trainer {
         srs.pass(this.rep.id, key);
         this.host.setShapes([]);
         this.host.game.play(played.san);
-        const text = `✓ <b>${played.san}</b>. ${node.mine.note ?? ''}`;
+        const text = `✓ <b>${played.san}</b>.`;
         // In Learn mode the "Play X" line turns into the tick instead of adding a new one.
-        if (this.prompt !== null) this.update(this.prompt, text, 'good');
-        else this.say(text, 'good');
+        if (this.prompt !== null) this.update(this.prompt, text, 'good', node.mine.note);
+        else this.say(text, 'good', node.mine.note);
         this.prompt = null;
         this.afterYourMove();
       } else {
@@ -253,8 +261,9 @@ export class Trainer {
         const right = new Chess(before).move(node.mine.san);
         this.host.setShapes([{ orig: right.from, dest: right.to, brush: 'blue' }]);
         this.say(
-          `<b>${played.san}</b> is not your plan. Play <b>${node.mine.san}</b>. ${node.mine.note ?? ''}`,
+          `<b>${played.san}</b> is not your plan. Play <b>${node.mine.san}</b>.`,
           'bad',
+          node.mine.note,
         );
         this.host.render(); // puts the piece back
       }
@@ -292,10 +301,10 @@ export class Trainer {
     // A move can be fine for Stockfish and still break a basic rule. Say so.
     if (rule && g.tone === 'good') g = { label: 'Playable, but', tone: 'ok' };
     const better = cands!.moves.filter((c) => c.san !== played.san);
-    const tip = better.length ? ` Better was <b>${better[0].san}</b>: ${better[0].why.toLowerCase()}` : '';
+    const tip = better.length ? `Better was <b>${better[0].san}</b>: ${better[0].why.toLowerCase()}` : undefined;
     const label =
       rule && g.label === 'Playable, but' ? `Playable, but: ${rule.toLowerCase()}` : `${g.label}.${rule ? ` ${rule}` : ''}`;
-    this.say(`<b>${played.san}</b>: ${label}${g.tone === 'good' ? '' : tip}`, g.tone);
+    this.say(`<b>${played.san}</b>: ${label}`, g.tone, g.tone === 'good' ? undefined : tip);
   }
 
   // ---------- their move ----------
@@ -335,7 +344,7 @@ export class Trainer {
               'them',
             );
           } else {
-            this.say(`They played <b>${san}</b>. ${reply?.note ?? ''}`, 'them');
+            this.say(`They played <b>${san}</b>.`, 'them', reply?.note);
           }
           this.next();
         },
@@ -464,14 +473,14 @@ export class Trainer {
 
   // ---------- feed ----------
 
-  private say(html: string, tone: Tone): number {
-    this.messages.push({ html, tone });
+  private say(html: string, tone: Tone, why?: string): number {
+    this.messages.push({ html, tone, why: why?.trim() || undefined });
     this.renderFeed();
     return this.messages.length - 1;
   }
 
-  private update(i: number, html: string, tone: Tone) {
-    this.messages[i] = { html, tone };
+  private update(i: number, html: string, tone: Tone, why?: string) {
+    this.messages[i] = { html, tone, why: why?.trim() || undefined, open: this.messages[i]?.open };
     this.renderFeed();
   }
 
@@ -485,10 +494,26 @@ export class Trainer {
         : '';
     this.feedEl.innerHTML =
       this.messages
+        .map((m, n) => ({ m, n }))
         .slice(hidden)
         .reverse()
-        .map((m, i) => `<p class="msg msg-${m.tone}${i === 0 ? ' latest' : ''}">${m.html}</p>`)
+        .map(
+          ({ m, n }, i) => `
+          <div class="msg msg-${m.tone}${i === 0 ? ' latest' : ''}">
+            <div class="msg-main">
+              <span>${m.html}</span>
+              ${m.why ? `<button class="why-btn" data-why="${n}" aria-expanded="${!!m.open}">Why?</button>` : ''}
+            </div>
+            ${m.why && m.open ? `<p class="why-text">${m.why}</p>` : ''}
+          </div>`,
+        )
         .join('') + toggle;
+    for (const b of this.feedEl.querySelectorAll<HTMLElement>('[data-why]'))
+      b.onclick = () => {
+        const m = this.messages[Number(b.dataset.why)];
+        m.open = !m.open;
+        this.renderFeed();
+      };
     const t = this.feedEl.querySelector<HTMLElement>('[data-feed]');
     if (t)
       t.onclick = () => {
