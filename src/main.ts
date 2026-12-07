@@ -14,6 +14,8 @@ import { repertoires } from './repertoire.ts';
 import { Trainer, type Mode } from './trainer.ts';
 import * as srs from './srs.ts';
 import { warmUp } from './engine.ts';
+import * as store from './store.ts';
+import * as sync from './sync.ts';
 
 const MY_RATING = 450; // TODO: read from Chess.com (step 6)
 
@@ -375,7 +377,74 @@ function startDrill(id: string) {
   trainer.start();
 }
 
+// ---------- sync ----------
+
+let syncOpen = false;
+
+function renderSync(s: sync.Status) {
+  const el = $('#sync');
+  if (s.state === 'off') return (el.hidden = true);
+  el.hidden = false;
+  const who = 'email' in s && s.email ? escapeHtml(s.email) : '';
+  let button = '';
+  let panel = '';
+  switch (s.state) {
+    case 'signed-out':
+      button = 'Sign in to sync';
+      panel = `
+        <form data-sync-form>
+          <label for="sync-email">Save your progress online and use it on your phone and computer.</label>
+          <input id="sync-email" type="email" required placeholder="you@example.com" autocomplete="email" />
+          <button class="primary" type="submit">Email me a sign-in link</button>
+          <p class="muted small">Open the link on each device you want to use. No password needed.</p>
+        </form>`;
+      break;
+    case 'link-sent':
+      button = 'Check your email';
+      panel = `<p>We sent a link to <b>${escapeHtml(s.email)}</b>. Open it on this device to sign in.</p>
+        <p class="muted small">No email? Check spam, or <button class="link" data-sync="again">send it again</button>.</p>`;
+      break;
+    case 'syncing':
+      button = 'Syncing…';
+      panel = `<p>Signed in as <b>${who}</b>.</p>`;
+      break;
+    case 'synced':
+      button = '✓ Synced';
+      panel = `<p>Signed in as <b>${who}</b>. Your progress is saved online.</p>
+        <button data-sync="out">Sign out</button>`;
+      break;
+    case 'error':
+      button = 'Sync problem';
+      panel = `<p>${escapeHtml(s.message)}</p>
+        <div class="row tight">${who ? '<button data-sync="retry">Try again</button><button data-sync="out">Sign out</button>' : '<button data-sync="again">Sign in again</button>'}</div>`;
+      break;
+  }
+  el.innerHTML = `
+    <button class="sync-btn sync-${s.state}" aria-expanded="${syncOpen}" data-sync="toggle">${button}</button>
+    <div class="sync-panel" ${syncOpen ? '' : 'hidden'}>${panel}</div>`;
+  el.querySelector<HTMLElement>('[data-sync=toggle]')!.onclick = () => {
+    syncOpen = !syncOpen;
+    renderSync(s);
+  };
+  el.querySelector<HTMLFormElement>('[data-sync-form]')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const email = $<HTMLInputElement>('#sync-email').value.trim();
+    sync.sendLink(email).catch((err) => flash(err.message));
+  });
+  for (const b of el.querySelectorAll<HTMLElement>('[data-sync=out]')) b.onclick = () => sync.signOut();
+  for (const b of el.querySelectorAll<HTMLElement>('[data-sync=retry]')) b.onclick = () => sync.syncNow();
+  for (const b of el.querySelectorAll<HTMLElement>('[data-sync=again]'))
+    b.onclick = () => renderSync({ state: 'signed-out' });
+}
+
+// Progress that arrives from another device refreshes the opening cards.
+store.onChange((_keys, local) => {
+  if (!local && !trainer) renderTrainPicker();
+});
+
 renderCatalog();
 renderTrainPicker();
 render();
+sync.onStatus(renderSync);
+sync.startSync();
 loadOpenings().then(render);

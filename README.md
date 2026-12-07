@@ -13,7 +13,7 @@ Openings taught as a **tree of likely replies**, not one line, so a different mo
 - **Surprise me mode:** no hints. Replies are picked by how often players at your level play them. Positions you got wrong or haven't seen come up more often. About one time in four the computer plays a sensible move your tree doesn't cover.
 - **The four questions** for off-script moves: what does their move attack? Is any of my pieces hanging? Can I take something for free? If not, develop or castle. Check your answers to see arrows on the board and up to three good moves (checked by Stockfish).
 - Your reply is graded by Stockfish and by the basic opening rules (no side-pawn pushes, no early queen, don't move the same piece twice).
-- Progress per position, saved in your browser (spaced repetition).
+- Progress per position (spaced repetition), saved in your browser. **Optional sync:** sign in with an email link to share progress between your phone and computer (Supabase, free). Setup: [supabase/README.md](supabase/README.md).
 
 The reply weights are estimates for players rated about 400–1000. They will be replaced with Lichess explorer numbers.
 

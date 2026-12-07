@@ -11,6 +11,7 @@ import { Chess, type Move } from 'chess.js';
 import { Game, positionKey } from './game.ts';
 import { linesOf, type LearnLine, type Repertoire, type Reply } from './repertoire.ts';
 import * as srs from './srs.ts';
+import * as store from './store.ts';
 import { analyse } from './engine.ts';
 import {
   freeCaptures,
@@ -39,7 +40,7 @@ const OFF_SCRIPT_CHANCE = 0.25;
 const REPLY_DELAY = 550;
 const FEED_VISIBLE = 3; // newest messages shown; older ones fold away
 
-const learnStore = (rep: string) => `open-point:learn:${rep}`;
+const learnKey = (rep: string) => `learn|${rep}`;
 
 export class Trainer {
   busy = false;
@@ -92,7 +93,7 @@ export class Trainer {
     root.querySelector<HTMLElement>('[data-train=stop]')!.onclick = () => this.stop();
     if (mode === 'learn') {
       this.lines = linesOf(rep);
-      this.lineIndex = Number(localStorage.getItem(learnStore(rep.id)) ?? 0) % this.lines.length;
+      this.lineIndex = (store.get<number>(learnKey(rep.id)) ?? 0) % this.lines.length;
     }
   }
 
@@ -418,7 +419,7 @@ export class Trainer {
 
   private setLine(i: number) {
     this.lineIndex = i % this.lines.length;
-    localStorage.setItem(learnStore(this.rep.id), String(this.lineIndex));
+    store.set(learnKey(this.rep.id), this.lineIndex);
   }
 
   // ---------- feed ----------

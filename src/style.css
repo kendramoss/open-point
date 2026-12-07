@@ -184,3 +184,20 @@ button.link { align-self: flex-start; border: 0; background: none; padding: 2px 
 .endcard .row { flex-wrap: wrap; }
 .endcard button.primary { margin-top: 0; }
 .endcard button:not(.primary) { border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius); padding: 8px 12px; font-size: 14px; }
+
+/* sync */
+.sync { position: relative; margin-left: 8px; }
+.sync-btn { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 5px 12px; font-size: 13px; }
+.sync-btn:hover { border-color: var(--accent); }
+.sync-synced { color: #15781b; }
+.sync-error { color: #b42318; border-color: #f1c4bf; }
+.sync-panel {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: 300px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); font-size: 14px;
+}
+.sync-panel p { margin: 0 0 8px; }
+.sync-panel form { display: flex; flex-direction: column; gap: 8px; }
+.sync-panel input { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); }
+.sync-panel button.primary { margin-top: 0; }
+.sync-panel button:not(.primary):not(.link) { border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius); padding: 6px 12px; font-size: 14px; }
