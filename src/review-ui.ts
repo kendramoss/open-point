@@ -12,6 +12,7 @@ import {
   cached,
   repertoireNote,
   GRADE_MARK,
+  gradeTry,
   GRADE_NAME,
   type GameInfo,
   type Review,
@@ -45,6 +46,9 @@ export class ReviewUI {
   private result: Review | null = null;
   private progress = { done: 0, total: 0 };
   private runId = 0; // bumps when you leave a review, so the old analysis stops
+  private gameSans: string[] = []; // the game's moves, kept so your own tries never lose it
+  private tryKey = ''; // the try being graded, so an old answer can't overwrite a newer one
+  private tryText = '';
 
   constructor(
     private root: HTMLElement,
@@ -155,6 +159,7 @@ export class ReviewUI {
     this.side = this.sideOf(g);
     this.result = cached(g.id);
     this.host.game.loadText(g.pgn);
+    this.gameSans = this.host.game.line.map((p) => p.san);
     this.host.game.goTo(0);
     this.host.setOrientation(this.side);
     this.host.render();
@@ -258,6 +263,40 @@ export class ReviewUI {
     return html;
   }
 
+  /** You played your own moves on the board: grade the latest one and offer the way back. */
+  private showTry(box: HTMLElement) {
+    const line = this.host.game.line;
+    let branch = 0;
+    while (branch < line.length && line[branch].san === this.gameSans[branch]) branch++;
+    const cursor = this.host.game.cursor;
+    const last = cursor > branch ? line[cursor - 1] : undefined;
+    const back = `<button class="link" data-r="return">Back to the game (move ${Math.floor(branch / 2) + 1})</button>`;
+    const head = '<b>Trying your own moves.</b> The game is kept.';
+    if (!last) {
+      box.innerHTML = `${head} ${back}`;
+    } else {
+      const key = `${line.slice(0, cursor).map((p) => p.san).join(' ')}`;
+      if (key !== this.tryKey) {
+        this.tryKey = key;
+        this.tryText = 'Checking your move…';
+        const fenBefore = cursor >= 2 ? line[cursor - 2].fen : this.host.game.startFen;
+        gradeTry(fenBefore, last).then(({ grade, best }) => {
+          if (this.tryKey !== key) return;
+          this.tryText = `<b>${esc(last.san)}</b> <span class="g g-${grade}">${GRADE_NAME[grade]}</span>${grade !== 'best' && best ? ` Best was <b>${esc(best)}</b>.` : ''}`;
+          const b = this.root.querySelector<HTMLElement>('.current-move');
+          if (b) this.showTry(b);
+        });
+      }
+      box.innerHTML = `${head} ${this.tryText} ${back}`;
+    }
+    this.host.setShapes([]);
+    box.querySelector<HTMLElement>('[data-r=return]')!.onclick = () => {
+      this.host.game.loadText(this.current!.pgn); // the game exactly as it was, start position included
+      this.host.game.goTo(branch);
+      this.host.render();
+    };
+  }
+
   /**
    * Called after every board render: marks the move on the board, says how it
    * was graded, and draws the better move.
@@ -272,10 +311,7 @@ export class ReviewUI {
     const same = line.length === r.moves.length && r.moves.every((m, i) => line[i].san === m.san);
     for (const b of this.root.querySelectorAll<HTMLElement>('.review-moves [data-ply]'))
       b.classList.toggle('current', same && Number(b.dataset.ply) === cursor);
-    if (!same) {
-      box.innerHTML = '';
-      return;
-    }
+    if (!same) return this.showTry(box);
     const played = r.moves[cursor - 1]; // the move that led here
     const next = r.moves[cursor]; // the move played from here
     if (next && next.grade !== 'best' && next.grade !== 'good' && next.best) {

@@ -260,6 +260,25 @@ export async function review(
   return result;
 }
 
+/** Grades a move you try on the board while reviewing (not part of the game). */
+export async function gradeTry(fenBefore: string, move: { from: string; to: string; san: string }): Promise<{ grade: Grade; best?: string }> {
+  const c = new Chess(fenBefore);
+  const mover = c.turn();
+  const played = c.move(move.san);
+  const [before, after] = [await evaluate(fenBefore), await evaluate(c.fen())];
+  const sign = mover === 'w' ? 1 : -1;
+  const drop = Math.max(0, sign * (winChance(before.cp) - winChance(after.cp)));
+  let best: string | undefined;
+  if (before.best) {
+    try {
+      best = new Chess(fenBefore).move({ from: before.best.slice(0, 2), to: before.best.slice(2, 4), promotion: before.best[4] }).san;
+    } catch {
+      /* no legal best move */
+    }
+  }
+  return { grade: gradeFor(drop, before.best === played.from + played.to + (played.promotion ?? '')), best };
+}
+
 /** Where the game left your repertoire, if it was one of yours. */
 export function repertoireNote(game: GameInfo, side: 'white' | 'black'): string | null {
   const rep = repertoires().find((r) => r.side === side);
