@@ -1,5 +1,7 @@
 # open-point
 
+**Live:** https://kendramoss.github.io/open-point/
+
 Learn chess openings, starting from the basics. Built for players around 400–1000 Elo who lose games in the first 15 moves.
 
 ## What works now
