@@ -90,6 +90,7 @@ function hash(s: string): string {
 
 /** Reads a PGN. Throws a plain message if it isn't one. */
 export function parseGame(pgn: string, extra: Partial<GameInfo> = {}): GameInfo {
+  if (!pgn.trim()) throw new Error('Paste a Chess.com game link or a PGN first.');
   const c = new Chess();
   try {
     c.loadPgn(pgn.trim());
@@ -126,15 +127,28 @@ interface ChessComGame {
 export const BLOCKED_MSG =
   'Could not reach Chess.com. Work and school Wi-Fi often block chess sites: try mobile data or home Wi-Fi. Or copy the PGN instead (on Chess.com: open the game, press Share, then PGN, then Copy) and paste it in the game box.';
 
+const TIMEOUT = 20_000; // ms for one Chess.com request
+
 async function chessCom<T>(url: string, username: string): Promise<T> {
+  // Some networks drop chess sites silently, so the request never ends. Give up
+  // after a while instead of showing "Checking…" forever.
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), TIMEOUT);
   let res: Response;
   try {
-    res = await fetch(url);
+    res = await fetch(url, { signal: stop.signal });
   } catch {
+    clearTimeout(timer);
     throw new Error(BLOCKED_MSG);
   }
-  if (res.status === 404) throw new Error(`No Chess.com player called "${username}".`);
-  if (!res.ok) throw new Error(`Chess.com error ${res.status}. Try again later, or paste the PGN in the game box.`);
+  if (res.status === 404) {
+    clearTimeout(timer);
+    throw new Error(`No Chess.com player called "${username}".`);
+  }
+  if (!res.ok) {
+    clearTimeout(timer);
+    throw new Error(`Chess.com error ${res.status}. Try again later, or paste the PGN in the game box.`);
+  }
   // A Wi-Fi block page, sign-in page or bot check can come back as 200 with HTML.
   // res.json() would then throw the browser's own error (Safari: "The string did
   // not match the expected pattern."), so read the text and check it ourselves.
@@ -143,6 +157,8 @@ async function chessCom<T>(url: string, username: string): Promise<T> {
     text = await res.text();
   } catch {
     throw new Error(BLOCKED_MSG);
+  } finally {
+    clearTimeout(timer);
   }
   try {
     return JSON.parse(text) as T;
