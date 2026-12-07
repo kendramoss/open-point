@@ -15,7 +15,7 @@ import { Trainer, type Mode } from './trainer.ts';
 import * as srs from './srs.ts';
 import { warmUp } from './engine.ts';
 import * as store from './store.ts';
-import * as transfer from './transfer.ts';
+import { SyncUI } from './sync-ui.ts';
 
 const MY_RATING = 450; // TODO: read from Chess.com (step 6)
 
@@ -379,48 +379,14 @@ function startDrill(id: string) {
 
 // ---------- sync between devices ----------
 
-let syncOpen = false;
-
-function renderSyncButton() {
-  const el = $('#sync');
-  el.innerHTML = `
-    <button class="sync-btn" aria-expanded="${syncOpen}" data-sync="toggle">Sync devices</button>
-    <div class="sync-panel" ${syncOpen ? '' : 'hidden'}></div>`;
-  el.querySelector<HTMLElement>('[data-sync=toggle]')!.onclick = () => {
-    syncOpen = !syncOpen;
-    renderSyncButton();
-  };
-  if (syncOpen) fillSyncPanel(el.querySelector('.sync-panel')!);
-}
-
-async function fillSyncPanel(panel: HTMLElement) {
-  panel.innerHTML = '<p class="muted">Making your sync link…</p>';
-  const { positions, link } = await transfer.makeLink();
-  const qr = await transfer.qrSvg(link);
-  const canShare = typeof navigator.share === 'function';
-  panel.innerHTML = `
-    <p>Your progress is saved on this device (${positions} practised ${positions === 1 ? 'position' : 'positions'}).
-    To copy it to another device, open this link there.</p>
-    ${qr ? `<div class="qr">${qr}</div><p class="muted small">Scan with your phone's camera.</p>` : '<p class="muted small">Too much progress to fit in a QR code. Use Share or Copy instead.</p>'}
-    <div class="row tight">
-      ${canShare ? '<button class="primary" data-sync="share">Share link</button>' : ''}
-      <button ${canShare ? '' : 'class="primary"'} data-sync="copy">Copy link</button>
-    </div>
-    <p class="muted small">Opening the link adds this device's progress to the other one. Where both have practised the same position, the newer result is kept. To sync both ways, do it again from the other device.</p>
-    <p class="muted small">The link holds your progress, so send it only to yourself.</p>`;
-  panel.querySelector<HTMLElement>('[data-sync=copy]')!.onclick = () =>
-    navigator.clipboard.writeText(link).then(() => flash('Sync link copied'));
-  const share = panel.querySelector<HTMLElement>('[data-sync=share]');
-  if (share) share.onclick = () => navigator.share({ title: 'open-point progress', url: link }).catch(() => {});
-}
-
-async function receiveSyncLink() {
-  const r = await transfer.receive();
-  if (!r) return;
-  if ('error' in r) return flash(r.error);
-  flash(r.changed ? `Progress added from your other device (${r.changed} ${r.changed === 1 ? 'item' : 'items'} updated)` : 'Already up to date');
-  renderTrainPicker();
-}
+const syncUI = new SyncUI(
+  () => {
+    if (!trainer) renderTrainPicker();
+  },
+  flash,
+);
+$('#sync').innerHTML = '<button class="sync-btn">Sync devices</button>';
+$('#sync button').onclick = () => syncUI.open();
 
 // Progress that arrives from another device refreshes the opening cards.
 store.onChange((_keys, local) => {
@@ -430,6 +396,5 @@ store.onChange((_keys, local) => {
 renderCatalog();
 renderTrainPicker();
 render();
-renderSyncButton();
-receiveSyncLink();
+syncUI.receive(); // if the page was opened from a sync link
 loadOpenings().then(render);

@@ -60,13 +60,22 @@ export async function makeLink(): Promise<Summary> {
 }
 
 /**
- * If the page was opened from a sync link, merges it in and removes it from
- * the address bar. Returns how many items changed, or null if there was no link.
+ * Merges a sync link in. With no argument, uses the address the page was
+ * opened with (and removes the link from the address bar); with a string,
+ * uses a link you pasted. Returns how many items changed, or null if there
+ * was no link.
  */
-export async function receive(): Promise<{ changed: number } | { error: string } | null> {
-  if (!location.hash.startsWith(PREFIX)) return null;
-  const data = location.hash.slice(PREFIX.length);
-  history.replaceState(null, '', location.pathname + location.search);
+export async function receive(pasted?: string): Promise<{ changed: number } | { error: string } | null> {
+  let data: string;
+  if (pasted === undefined) {
+    if (!location.hash.startsWith(PREFIX)) return null;
+    data = location.hash.slice(PREFIX.length);
+    history.replaceState(null, '', location.pathname + location.search);
+  } else {
+    const at = pasted.indexOf(PREFIX);
+    if (at < 0) return { error: 'That is not a sync link. It should contain "#sync=".' };
+    data = pasted.slice(at + PREFIX.length).trim();
+  }
   try {
     const json = new TextDecoder().decode(await squeeze(unb64(data), 'decompress'));
     const p = JSON.parse(json) as Payload;
