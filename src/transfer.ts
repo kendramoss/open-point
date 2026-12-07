@@ -83,7 +83,7 @@ export async function makeLink(): Promise<Summary> {
  * uses a link you pasted. Returns how many items changed, or null if there
  * was no link.
  */
-export async function receive(pasted?: string): Promise<{ changed: number } | { error: string } | null> {
+export async function receive(pasted?: string): Promise<{ changed: number; theyLack: number } | { error: string } | null> {
   let data: string;
   if (pasted === undefined) {
     if (!location.hash.startsWith(PREFIX)) return null;
@@ -122,7 +122,14 @@ export async function receive(pasted?: string): Promise<{ changed: number } | { 
     const before = new Map(store.entries());
     store.merge(remote);
     const changed = store.entries().filter(([k, e]) => before.get(k) !== e).length;
-    return { changed };
+    // What this device has that the link didn't: the other device needs a link back.
+    // Compared by the minute, the precision a link carries.
+    const sendable = (k: string) => /^(learn|srs|stat)\|/.test(k);
+    const theyLack = store
+      .entries()
+      .filter(([k, e]) => sendable(k) && (!remote[k] || toMin(e.t) > toMin(remote[k].t)))
+      .filter(([k, e]) => !(k.startsWith('srs|') && e.v === null && !remote[k])).length; // a removal they never had
+    return { changed, theyLack };
   } catch {
     return { error: 'This sync link is broken or cut short. Copy the whole link and try again.' };
   }

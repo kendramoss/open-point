@@ -5,6 +5,7 @@ import * as store from './store.ts';
 import * as srs from './srs.ts';
 import { repertoires } from './repertoire.ts';
 import { linesOf } from './repertoire.ts';
+import { lessonsOf, tally, repTally, rate } from './lessons.ts';
 
 const isPhone = () => matchMedia('(pointer: coarse)').matches;
 
@@ -14,6 +15,8 @@ interface Progress {
   total: number;
   line?: number; // Learn line you are on (1-based)
   lines: number;
+  tried: number; // lessons played at least once
+  rate?: number; // success rate, all lessons
 }
 
 /** How far you are in each opening, for the summaries. */
@@ -27,8 +30,14 @@ function progress(): Progress[] {
       total: mine.length,
       line: idx === undefined || idx === null ? undefined : idx + 1,
       lines: linesOf(r).length,
+      tried: lessonsOf(r).filter((l) => tally(r.id, l.id)).length,
+      rate: ((t) => (t ? rate(t) : undefined))(repTally(r.id)),
     };
   });
+}
+
+function summary(x: Progress) {
+  return `${x.learned} of ${x.total} learned · ${x.tried} lessons tried${x.rate !== undefined ? ` · ${x.rate}% right` : ''}`;
 }
 
 function esc(s: string) {
@@ -64,7 +73,7 @@ export class SyncUI {
       ? `<p>Nothing to send yet.</p>`
       : `
         <ul class="progress-list">${p
-          .map((x) => `<li><b>${esc(x.name)}</b>: ${x.learned} of ${x.total} learned${x.line ? ` · on line ${x.line}` : ''}</li>`)
+          .map((x) => `<li><b>${esc(x.name)}</b>: ${summary(x)}</li>`)
           .join('')}</ul>
         ${qr ? `<div class="qr">${qr}</div>` : ''}
         <ol class="steps">
@@ -114,19 +123,7 @@ export class SyncUI {
     const scan = this.dialog.querySelector<HTMLElement>('[data-s=scan]');
     if (scan) scan.onclick = () => this.scan();
 
-    const copy = this.dialog.querySelector<HTMLElement>('[data-s=copy]');
-    if (copy)
-      copy.onclick = () =>
-        navigator.clipboard
-          .writeText(link)
-          .then(() => this.flash('Sync link copied'))
-          .catch(() => this.showCopyBox()); // some phone browsers block copying: show the link to copy by hand
-    const share = this.dialog.querySelector<HTMLElement>('[data-s=share]');
-    if (share)
-      share.onclick = () =>
-        navigator.share({ title: 'open-point progress', url: link }).catch((e: Error) => {
-          if (e.name !== 'AbortError') this.showCopyBox();
-        });
+    this.wireSend(link);
     this.dialog.querySelector<HTMLFormElement>('[data-s=paste]')!.onsubmit = (e) => {
       e.preventDefault();
       const value = this.dialog.querySelector<HTMLInputElement>('#sync-paste')!.value;
@@ -229,18 +226,65 @@ export class SyncUI {
     const lines = after
       .map((a, i) => {
         const b = before[i];
-        const learned =
-          a.learned !== b.learned ? `now ${a.learned} of ${a.total} learned (was ${b.learned})` : `${a.learned} of ${a.total} learned`;
-        const line = a.line && a.line !== b.line ? ` · now on line ${a.line} of ${a.lines}` : '';
-        return `<li><b>${esc(a.name)}</b>: ${learned}${line}</li>`;
+        const was = [
+          a.learned !== b.learned ? `${b.learned} learned` : '',
+          a.tried !== b.tried ? `${b.tried} tried` : '',
+          a.rate !== b.rate && b.rate !== undefined ? `${b.rate}%` : '',
+        ].filter(Boolean);
+        return `<li><b>${esc(a.name)}</b>: ${summary(a)}${was.length ? ` <span class="muted">(was ${was.join(', ')})</span>` : ''}</li>`;
       })
       .join('');
+    const title = r.changed ? 'Progress added' : 'Already up to date';
+    if (!r.theyLack) {
+      return this.show(
+        `<h3>${title}</h3><ul class="progress-list">${lines}</ul><p><b>Both devices now match.</b></p>`,
+        true,
+      );
+    }
+    // Two-way: this device has progress the other one doesn't. Send it back so both match.
+    const { link } = await transfer.makeLink();
+    const qr = await transfer.qrSvg(link);
+    const phone = isPhone();
+    const canShare = phone && typeof navigator.share === 'function';
     this.show(
-      r.changed
-        ? `<h3>Progress added</h3><ul class="progress-list">${lines}</ul>`
-        : `<h3>Already up to date</h3><ul class="progress-list">${lines}</ul>`,
+      `<h3>${title}</h3><ul class="progress-list">${lines}</ul>
+      <section class="send-back">
+        <h3>Now send this device's progress back</h3>
+        <p>This device has progress the other one doesn't. Send it back so both match.</p>
+        ${qr ? `<div class="qr">${qr}</div>` : ''}
+        <ol class="steps">
+          <li>On the other device, press <b>Sync devices</b>, then <b>Scan QR code</b>${qr ? ', and point it at this code' : ''}.</li>
+          <li>${qr ? 'No camera there? ' : ''}${canShare ? 'Share' : 'Copy'} the link and open it there.</li>
+        </ol>
+        <div class="row tight">
+          ${canShare ? '<button data-s="share">Share link</button>' : ''}
+          <button data-s="copy">Copy link</button>
+        </div>
+        <div class="copy-box" hidden>
+          <label for="sync-link">Copy this link${phone ? ' (press and hold)' : ' (Ctrl+C)'}:</label>
+          <textarea id="sync-link" rows="3" readonly>${esc(link)}</textarea>
+        </div>
+      </section>`,
       true,
     );
+    this.wireSend(link);
+  }
+
+  /** Copy and Share buttons for a link. */
+  private wireSend(link: string) {
+    const copy = this.dialog.querySelector<HTMLElement>('[data-s=copy]');
+    if (copy)
+      copy.onclick = () =>
+        navigator.clipboard
+          .writeText(link)
+          .then(() => this.flash('Sync link copied'))
+          .catch(() => this.showCopyBox()); // some phone browsers block copying: show the link to copy by hand
+    const share = this.dialog.querySelector<HTMLElement>('[data-s=share]');
+    if (share)
+      share.onclick = () =>
+        navigator.share({ title: 'open-point progress', url: link }).catch((e: Error) => {
+          if (e.name !== 'AbortError') this.showCopyBox();
+        });
   }
 
   private show(body: string, done = false) {

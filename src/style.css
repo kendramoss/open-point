@@ -331,3 +331,4 @@ section > button.primary[data-s=scan] { margin: 2px 0 12px; }
 }
 .why-btn[aria-expanded='true'] { background: var(--accent-soft); border-color: var(--accent); }
 .why-text { margin: 6px 0 0; padding-top: 6px; border-top: 1px dashed var(--line); color: var(--ink); }
+.send-back { border-top: 1px solid var(--line); margin-top: 12px; }
