@@ -6,7 +6,7 @@
 import * as store from './store.ts';
 
 const DAY = 24 * 60 * 60 * 1000;
-const WAIT = [0, 0, 1 * DAY, 3 * DAY, 7 * DAY, 14 * DAY, 30 * DAY]; // by box
+export const WAIT = [0, 0, 1 * DAY, 3 * DAY, 7 * DAY, 14 * DAY, 30 * DAY]; // by box
 
 interface Card {
   box: number;

@@ -1,8 +1,8 @@
 // Your saved data (practice progress, which Learn line you are on).
 //
-// Everything is kept in this browser first, so the app works offline.
-// Each entry carries the time it was last changed; sync.ts copies entries
-// to and from the online database, and the newer copy of an entry wins.
+// Everything is kept in this browser. Each entry carries the time it was last
+// changed, so a sync link from another device (transfer.ts) can be merged in:
+// the newer copy of each entry wins.
 
 const STORE = 'open-point:data';
 
@@ -72,8 +72,8 @@ export function entries(): [string, Entry][] {
 }
 
 /**
- * Takes entries from the online copy. An entry replaces ours only if it is newer.
- * Returns the keys where ours is newer or missing online, so they can be sent up.
+ * Takes entries from another device. An entry replaces ours only if it is newer.
+ * Returns the keys where ours is newer or missing there.
  */
 export function merge(remote: Record<string, Entry>): string[] {
   const changed: string[] = [];
@@ -88,7 +88,7 @@ export function merge(remote: Record<string, Entry>): string[] {
   return Object.keys(data).filter((k) => !remote[k] || data[k].t > remote[k].t);
 }
 
-/** Called with the changed keys. `local` is false when the change came from the online copy. */
+/** Called with the changed keys. `local` is false when the change came from another device. */
 export function onChange(fn: Listener) {
   listeners.add(fn);
   return () => listeners.delete(fn);
