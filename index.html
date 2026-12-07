@@ -40,11 +40,16 @@
         </div>
 
         <div class="tabs" role="tablist">
-          <button role="tab" data-tab="moves" aria-selected="true">Moves</button>
+          <button role="tab" data-tab="train" aria-selected="true">Train</button>
+          <button role="tab" data-tab="moves" aria-selected="false">Moves</button>
           <button role="tab" data-tab="openings" aria-selected="false">Openings</button>
         </div>
 
-        <div id="tab-moves" role="tabpanel">
+        <div id="tab-train" role="tabpanel">
+          <div id="train-root"></div>
+        </div>
+
+        <div id="tab-moves" role="tabpanel" hidden>
           <div id="moves" class="moves"></div>
           <div class="row">
             <button data-action="copy-pgn">Copy PGN</button>

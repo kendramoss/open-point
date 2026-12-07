@@ -7,9 +7,13 @@ import '@lichess-org/chessground/assets/chessground.cburnett.css';
 import './style.css';
 
 import { Chess, SQUARES, type Square } from 'chess.js';
-import { Game } from './game';
-import { loadOpenings, nameFor } from './openings';
-import { OPENINGS, TIERS, tierFor } from './catalog';
+import { Game } from './game.ts';
+import { loadOpenings, nameFor } from './openings.ts';
+import { OPENINGS, TIERS, tierFor } from './catalog.ts';
+import { repertoires } from './repertoire.ts';
+import { Trainer, type Mode } from './trainer.ts';
+import * as srs from './srs.ts';
+import { warmUp } from './engine.ts';
 
 const MY_RATING = 450; // TODO: read from Chess.com (step 6)
 
@@ -18,6 +22,15 @@ const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySe
 const game = new Game();
 let orientation: 'white' | 'black' = 'white';
 let pendingPromotion: { from: Square; to: Square } | null = null;
+let trainer: Trainer | null = null;
+const training = () => !!trainer && !trainer.finished;
+
+/** Sends a move to the trainer when a drill is running, otherwise plays it. */
+function playMove(from: Square, to: Square, promotion?: string) {
+  if (training()) return trainer!.userMove(from, to, promotion);
+  game.play({ from, to, promotion });
+  render();
+}
 
 const cg: Api = Chessground($('#board'), {
   coordinates: true,
@@ -42,8 +55,7 @@ function onBoardMove(orig: Key, dest: Key) {
     showPromotion(piece.color === 'w' ? 'white' : 'black', to);
     return;
   }
-  game.play({ from, to });
-  render();
+  playMove(from, to);
 }
 
 // ---------- promotion ----------
@@ -69,9 +81,10 @@ function showPromotion(color: 'white' | 'black', to: Square) {
 
 function finishPromotion(promotion: string | null) {
   $('#promotion').hidden = true;
-  if (pendingPromotion && promotion) game.play({ ...pendingPromotion, promotion });
+  const p = pendingPromotion;
   pendingPromotion = null;
-  render();
+  if (p && promotion) playMove(p.from, p.to, promotion);
+  else render();
 }
 
 // ---------- rendering ----------
@@ -96,7 +109,10 @@ function render() {
     turnColor: turn,
     check: chess.inCheck() ? turn : false,
     lastMove: last ? [last.from, last.to] : undefined,
-    movable: { color: over ? undefined : turn, dests: over ? new Map() : dests(chess) },
+    movable: {
+      color: over || (training() && !trainer!.canMove()) ? undefined : turn,
+      dests: over ? new Map() : dests(chess),
+    },
   });
   renderStatus(chess, turn);
   renderMoves();
@@ -226,7 +242,9 @@ function renderCatalog() {
   }
 }
 
-function showTab(id: 'moves' | 'openings') {
+type Tab = 'moves' | 'openings' | 'train';
+
+function showTab(id: Tab) {
   for (const t of document.querySelectorAll<HTMLElement>('[data-tab]')) {
     const on = t.dataset.tab === id;
     t.setAttribute('aria-selected', String(on));
@@ -263,16 +281,24 @@ const actions: Record<string, () => void> = {
   },
 };
 
+// These would break a running drill, so they wait until you press Stop.
+const BLOCKED_IN_TRAINING = new Set(['new', 'first', 'prev', 'next', 'last', 'takeback', 'load']);
+
+function runAction(name: string) {
+  if (training() && BLOCKED_IN_TRAINING.has(name)) return flash('Press Stop to leave the drill first');
+  actions[name]?.();
+  render();
+}
+
 document.addEventListener('click', (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-action]');
   if (!btn) return;
   finishPromotion(null);
-  actions[btn.dataset.action!]?.();
-  render();
+  runAction(btn.dataset.action!);
 });
 
 for (const t of document.querySelectorAll<HTMLElement>('[data-tab]')) {
-  t.onclick = () => showTab(t.dataset.tab as 'moves' | 'openings');
+  t.onclick = () => showTab(t.dataset.tab as Tab);
 }
 
 document.addEventListener('keydown', (e) => {
@@ -282,10 +308,71 @@ document.addEventListener('keydown', (e) => {
   const a = key[e.key];
   if (!a) return;
   e.preventDefault();
-  actions[a]();
-  render();
+  runAction(a);
 });
 
+// ---------- trainer ----------
+
+let trainMode: Mode = 'learn';
+
+function renderTrainPicker() {
+  const root = $('#train-root');
+  const cards = repertoires()
+    .map((r) => {
+      const mine = [...r.nodes.entries()].filter(([, n]) => n.mine);
+      const learned = mine.filter(([k]) => srs.isLearned(r.id, k)).length;
+      const pct = Math.round((learned / mine.length) * 100);
+      return `
+        <button class="opening-card rep-card" data-rep="${r.id}">
+          <span class="card-top"><strong>${escapeHtml(r.name)}</strong>
+          <span class="side side-${r.side}">${r.side === 'white' ? 'as White' : 'as Black'}</span></span>
+          <span class="idea">${escapeHtml(r.summary)}</span>
+          <span class="progress"><span style="width:${pct}%"></span></span>
+          <span class="idea">${learned} of ${mine.length} positions learned</span>
+        </button>`;
+    })
+    .join('');
+  root.innerHTML = `
+    <div class="segmented" role="radiogroup" aria-label="Mode">
+      <button role="radio" data-mode="learn" aria-checked="${trainMode === 'learn'}">Learn</button>
+      <button role="radio" data-mode="surprise" aria-checked="${trainMode === 'surprise'}">Surprise me</button>
+    </div>
+    <p class="hint">${
+      trainMode === 'learn'
+        ? 'The computer sticks to your plan and shows each move with the reason for it.'
+        : 'No hints. The computer plays the replies people at your level play, brings back the ones you got wrong, and sometimes plays a move that is not in your plan.'
+    }</p>
+    ${cards}
+    <p class="hint">How often each reply comes up is estimated for players rated about 400–1000.</p>`;
+  for (const b of root.querySelectorAll<HTMLElement>('[data-mode]'))
+    b.onclick = () => {
+      trainMode = b.dataset.mode as Mode;
+      renderTrainPicker();
+    };
+  for (const b of root.querySelectorAll<HTMLElement>('[data-rep]'))
+    b.onclick = () => startDrill(b.dataset.rep!);
+}
+
+const host = {
+  game,
+  render,
+  setOrientation: (side: 'white' | 'black') => (orientation = side),
+  setShapes: (shapes: { orig: Square; dest?: Square; brush: string }[]) =>
+    cg.setAutoShapes(shapes.map((s) => ({ orig: s.orig, dest: s.dest, brush: s.brush }))),
+};
+
+function startDrill(id: string) {
+  const rep = repertoires().find((r) => r.id === id)!;
+  warmUp();
+  trainer = new Trainer(rep, trainMode, host, $('#train-root'), () => {
+    trainer = null;
+    renderTrainPicker();
+    render();
+  });
+  trainer.start();
+}
+
 renderCatalog();
+renderTrainPicker();
 render();
 loadOpenings().then(render);

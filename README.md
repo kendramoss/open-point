@@ -2,7 +2,22 @@
 
 Learn chess openings, starting from the basics. Built for players around 400–1000 Elo who lose games in the first 15 moves.
 
-## What works now (step 1)
+## What works now
+
+### Train tab (step 2)
+
+Openings taught as a **tree of likely replies**, not one line, so a different move from your opponent doesn't leave you stuck.
+
+- **Two trees:** Italian Game as White (covers 1…e5 and the common other first replies: 1…d5, 1…c5, 1…e6, 1…c6 and more), and 1…e5 / 1…d5 as Black (covers the Italian, Ruy Lopez, Scotch, Scholar's Mate tries, Queen's Gambit, London and more). Every one of your moves comes with a one-line reason.
+- **Learn mode:** the computer follows your tree and shows your move with a blue arrow and the reason for it.
+- **Surprise me mode:** no hints. Replies are picked by how often players at your level play them. Positions you got wrong or haven't seen come up more often. About one time in four the computer plays a sensible move your tree doesn't cover.
+- **The four questions** for off-script moves: what does their move attack? Is any of my pieces hanging? Can I take something for free? If not, develop or castle. Check your answers to see arrows on the board and up to three good moves (checked by Stockfish).
+- Your reply is graded by Stockfish and by the basic opening rules (no side-pawn pushes, no early queen, don't move the same piece twice).
+- Progress per position, saved in your browser (spaced repetition).
+
+The reply weights are estimates for players rated about 400–1000. They will be replaced with Lichess explorer numbers.
+
+### Board (step 1)
 
 - Full chess rules: castling, en passant, promotion (pick the piece), check, checkmate, stalemate, and all draw rules
 - Dots on legal squares, last move and check highlighted, right-click to draw arrows and circles
@@ -22,12 +37,11 @@ Learn chess openings, starting from the basics. Built for players around 400–1
 
 ## Coming next
 
-1. Opening coach: a plain-English note when a move breaks a basic rule (queen out early, same piece twice, not castling, piece left hanging)
-2. Repertoire trainer with spaced repetition
-3. Stockfish in the browser: score bar, move grades, play from an opening, review after the game
-4. Common traps and opening puzzles (Lichess puzzle database)
-5. Chess.com game report: which openings you play and where your games go wrong
-6. Timers, and hosting on GitHub Pages
+1. Stockfish score bar and move grades on the board
+2. Opening coach during free games
+3. Common traps and opening puzzles (Lichess puzzle database)
+4. Chess.com game report: which openings you play and where your games go wrong
+5. Timers, and hosting on GitHub Pages
 
 ## Run it
 
@@ -39,7 +53,7 @@ npm run dev
 Other scripts:
 
 - `npm run build`: type-check and build to `dist/`
-- `npm run check:catalog`: check that every opening line in `src/catalog.ts` is legal
+- `npm run check:lines`: check that every line in `src/catalog.ts` and `src/repertoire.ts` is legal, with a note on each of your moves
 - `npm run build:openings`: rebuild `public/openings.json` from the Lichess opening list
 
 ## Built with
@@ -47,6 +61,7 @@ Other scripts:
 - [chessground](https://github.com/lichess-org/chessground): the Lichess board (GPL-3.0)
 - [chess.js](https://github.com/jhlywa/chess.js): move rules (BSD-2-Clause)
 - [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings): opening names (CC0)
+- [Stockfish 19](https://stockfishchess.org/) via [stockfish.js](https://github.com/nmrugg/stockfish.js), lite single-threaded build in `public/stockfish/` (GPL-3.0). Loaded only when the trainer needs it
 - Vite and TypeScript, no framework
 
 ## License

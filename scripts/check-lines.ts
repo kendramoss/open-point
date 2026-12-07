@@ -1,0 +1,22 @@
+// Checks that every opening line in the catalog and the trainer trees is legal.
+import { Chess } from 'chess.js';
+import { OPENINGS } from '../src/catalog.ts';
+import { SOURCES, build } from '../src/repertoire.ts';
+
+let bad = 0;
+for (const o of OPENINGS) {
+  const c = new Chess();
+  for (const san of o.moves.split(' ')) {
+    try { c.move(san); } catch { console.error(`${o.name}: illegal move ${san}`); bad++; break; }
+  }
+}
+console.log(`${OPENINGS.length} catalog openings checked`);
+for (const src of SOURCES) {
+  try {
+    const r = build(src);
+    const mine = [...r.nodes.values()].filter((n) => n.mine).length;
+    const noNote = [...r.nodes.values()].filter((n) => n.mine && !n.mine.note).length;
+    console.log(`${r.name}: ${r.nodes.size} positions, ${mine} with your move (${noNote} without a note)`);
+  } catch (e) { console.error(String(e)); bad++; }
+}
+process.exit(bad ? 1 : 0);

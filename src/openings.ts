@@ -1,6 +1,6 @@
 // Opening names by position, from lichess-org/chess-openings (CC0).
 // Loaded once, the first time a name is needed.
-import { positionKey } from './game';
+import { positionKey } from './game.ts';
 
 type Table = Record<string, [eco: string, name: string]>;
 let table: Table | null = null;

@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "check:catalog": "node scripts/check-catalog.ts",
+    "check:lines": "node scripts/check-lines.ts",
     "build:openings": "node scripts/build-openings.mjs"
   },
   "repository": {
