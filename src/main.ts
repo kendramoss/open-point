@@ -305,7 +305,7 @@ function renderProgress() {
           <p class="muted small">${tried.length} of ${lessons.length} lessons tried${all ? ` · ${all.right} of ${all.asked} moves right first time` : ''}</p>
           <div class="lesson-list">
             ${shown.map(({ l, t }) => row(`${l.index + 1}. ${l.name}`, t, `${r.id}:${l.index}`, levelChip(l.level))).join('')}
-            ${surprise && levelFilter === 'all' ? row('Surprise me', surprise, `${r.id}:surprise`) : ''}
+            ${surprise && levelFilter === 'all' ? row('Surprise me (old mode)', surprise, `${r.id}:surprise`) : ''}
             ${levelFilter !== 'all' && !shown.length ? '<p class="muted small">No lessons at this level.</p>' : ''}
           </div>
           ${
@@ -330,7 +330,7 @@ function renderProgress() {
   for (const b of root.querySelectorAll<HTMLElement>('[data-start]'))
     b.onclick = () => {
       const [rep, what] = b.dataset.start!.split(':');
-      trainMode = what === 'surprise' ? 'surprise' : 'learn';
+      trainMode = what === 'surprise' ? 'frenzy' : 'learn';
       showTab('train');
       startDrill(rep, what === 'surprise' ? undefined : Number(what));
     };
@@ -398,6 +398,8 @@ document.addEventListener('keydown', (e) => {
 // ---------- trainer ----------
 
 let trainMode: Mode = 'learn';
+// The last frenzy's result, shown above the cards after you exit. Not saved anywhere.
+let lastFrenzy = '';
 
 function renderTrainPicker() {
   const root = $('#train-root');
@@ -419,8 +421,9 @@ function renderTrainPicker() {
   root.innerHTML = `
     <div class="segmented" role="radiogroup" aria-label="Mode">
       <button role="radio" data-mode="learn" aria-checked="${trainMode === 'learn'}">Learn</button>
-      <button role="radio" data-mode="surprise" aria-checked="${trainMode === 'surprise'}">Surprise me</button>
+      <button role="radio" data-mode="frenzy" aria-checked="${trainMode === 'frenzy'}">Frenzy</button>
     </div>
+    ${lastFrenzy ? `<div class="frenzy-summary">${lastFrenzy}</div>` : ''}
     ${cards}`;
   for (const b of root.querySelectorAll<HTMLElement>('[data-mode]'))
     b.onclick = () => {
@@ -453,7 +456,10 @@ function startDrill(id: string, lesson?: number) {
   leaveDrill(); // starting another lesson replaces the current one
   const rep = repertoires().find((r) => r.id === id)!;
   warmUp();
+  lastFrenzy = '';
   trainer = new Trainer(rep, trainMode, host, $('#train-root'), () => {
+    if (trainer?.mode === 'frenzy')
+      lastFrenzy = `<div><b>Last frenzy:</b> <span class="nowrap">${trainer.frenzyScore()}</span></div><div class="fs-list">${trainer.missedReport() || 'No openings wrong.'}</div>`;
     trainer = null;
     renderTrainPicker();
     render();

@@ -394,7 +394,7 @@ export function repertoireNote(game: GameInfo, side: 'white' | 'black'): string 
       if (!node?.mine) return i === 0 ? null : `Your plan (${rep.name}) ran out after move ${moveNo.replace(/[.…]$/, '')}.`;
       if (node.mine.san !== m.san) return `You left your plan at ${moveNo}${m.san}. Your plan plays ${moveNo}${node.mine.san}.`;
     } else if (!node?.replies?.some((r) => r.san === m.san)) {
-      return i === 0 ? null : `They left your plan at ${moveNo}${m.san}. Practise this with Surprise me.`;
+      return i === 0 ? null : `They left your plan at ${moveNo}${m.san}. Practise this in Frenzy.`;
     }
   }
   return `The whole game stayed inside your plan (${rep.name}).`;

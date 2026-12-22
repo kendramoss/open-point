@@ -2,18 +2,21 @@
 //
 // Learn:       goes through the lines of your tree one by one, most common first.
 //              The computer follows the line and shows your move with its reason.
-// Surprise me: no hints. The computer picks replies by how often people play them,
-//              leans toward positions you got wrong or have not seen, and about one
-//              time in four plays a move your tree does not cover. Then you use the
-//              four questions (see routine.ts).
+// Frenzy:      no hints, no Next button. Openings run back to back until you exit.
+//              The computer picks replies by how often people play them, and about one
+//              time in four plays a move your tree does not cover (Stockfish grades your
+//              answer). Each opening ends with a green tick or a red cross on the board.
+//              A wrong move ends that opening: it shows the right move, names the opening
+//              and adds it to a list of openings you got wrong. Only this session's counts
+//              are kept: nothing is saved.
 
 import { Chess, type Move } from 'chess.js';
 import { Game, positionKey } from './game.ts';
 import { linesOf, type LearnLine, type Repertoire, type Reply } from './repertoire.ts';
 import * as srs from './srs.ts';
 import * as store from './store.ts';
-import { lessonsOf, record, tally, rate, SURPRISE } from './lessons.ts';
-import { loadOpenings } from './openings.ts';
+import { lessonsOf, record, tally, rate } from './lessons.ts';
+import { loadOpenings, nameFor } from './openings.ts';
 import { analyse } from './engine.ts';
 import {
   freeCaptures,
@@ -27,7 +30,7 @@ import {
   type Candidate,
 } from './routine.ts';
 
-export type Mode = 'learn' | 'surprise';
+export type Mode = 'learn' | 'frenzy';
 
 export interface Host {
   game: Game;
@@ -48,6 +51,9 @@ interface Msg {
 const OFF_SCRIPT_CHANCE = 0.25;
 const REPLY_DELAY = 550;
 const FEED_VISIBLE = 3; // newest messages shown; older ones fold away
+const FRENZY_WRONG_PAUSE = 2600; // time to read the right move and the opening name
+const FRENZY_RIGHT_PAUSE = 1200; // gap after an opening you got right
+const VERDICT_SHOW = 1000; // how long the tick or cross stays on the board
 
 const learnKey = (rep: string) => `learn|${rep}`;
 
@@ -71,6 +77,13 @@ export class Trainer {
   private asked = new Set<string>();
   private missed = new Set<string>();
 
+  // Frenzy: counts for this session only, never saved
+  private frenzy = { right: 0, wrong: 0, done: 0 };
+  private missedOpenings = new Map<string, number>(); // opening name -> times got wrong
+  private openingFailed = false; // a wrong move in the opening being played
+  private ending = false; // tick/cross showing, next opening coming
+  private run = 0; // bumps on every start/stop, so timers from an old drill do nothing
+
   private messages: Msg[] = [];
   private showAll = false;
   private prompt: number | null = null; // index of the "Play X" message in Learn mode
@@ -93,10 +106,11 @@ export class Trainer {
         <div class="train-title"></div>
         <div class="row tight">
           <button data-train="hints" hidden></button>
-          <button data-train="restart">Restart</button>
-          <button data-train="stop">Stop</button>
+          <button data-train="restart"${mode === 'frenzy' ? ' hidden' : ''}>Restart</button>
+          <button data-train="stop">${mode === 'frenzy' ? 'Exit' : 'Stop'}</button>
         </div>
       </div>
+      <div class="frenzy-missed" hidden></div>
       <div class="endcard" hidden></div>
       <div class="routine" hidden></div>
       <div class="feed" aria-live="polite"></div>`;
@@ -105,7 +119,14 @@ export class Trainer {
     this.routineEl = root.querySelector('.routine')!;
     this.endEl = root.querySelector('.endcard')!;
     root.querySelector<HTMLElement>('[data-train=restart]')!.onclick = () => this.start();
-    root.querySelector<HTMLElement>('[data-train=stop]')!.onclick = () => this.stop();
+    root.querySelector<HTMLElement>('[data-train=stop]')!.onclick = () => {
+      // Exit from Frenzy clears the board; Stop in Learn leaves the position to look at.
+      if (mode === 'frenzy') {
+        this.host.game.reset();
+        this.host.setOrientation('white');
+      }
+      this.stop();
+    };
     this.hintsBtn = root.querySelector<HTMLElement>('[data-train=hints]')!;
     this.hintsBtn.hidden = mode !== 'learn';
     this.hintsBtn.onclick = () => {
@@ -141,14 +162,18 @@ export class Trainer {
   }
 
   start() {
+    this.run++;
     this.stopped = false;
     this.finished = false;
+    this.openingFailed = false;
+    this.ending = false;
     this.busy = false;
     this.offScript = false;
     this.routineShown = false;
     this.asked.clear();
     this.missed.clear();
-    this.messages = [];
+    // Frenzy keeps the feed between openings, so the last result stays readable.
+    if (!(this.mode === 'frenzy' && this.frenzy.done)) this.messages = [];
     this.showAll = false;
     this.prompt = null;
     this.routineEl.hidden = true;
@@ -156,11 +181,12 @@ export class Trainer {
     this.host.game.reset();
     this.host.setOrientation(this.rep.side);
     this.renderHead();
-    if (this.mode === 'surprise') this.say('No hints. Play your opening.', 'info');
+    if (this.mode === 'frenzy') this.say(this.frenzy.done ? 'Next opening.' : 'Frenzy! No hints. Keep going until you exit.', 'info');
     this.next();
   }
 
   stop() {
+    this.run++;
     this.stopped = true;
     this.finished = true;
     this.host.setShapes([]);
@@ -171,7 +197,11 @@ export class Trainer {
     if (this.mode === 'learn') {
       const lesson = lessonsOf(this.rep)[this.lineIndex];
       this.headEl.innerHTML = `<strong>${lesson.name}</strong> <span class="muted nowrap">· ${this.lineIndex + 1} of ${this.lines.length}</span> <span class="lvl lvl-${lesson.level.id}" title="${lesson.level.label}, about ${lesson.level.elo} Elo">${lesson.level.elo}</span>`;
-    } else this.headEl.innerHTML = `<strong>${this.rep.name}</strong> <span class="muted nowrap">· Surprise me</span>`;
+    } else {
+      this.headEl.innerHTML = `<strong>${this.rep.name}</strong> <span class="muted nowrap">· Frenzy</span>
+        <span class="frenzy-count nowrap">${this.frenzyScore()}</span>`;
+      this.renderMissed();
+    }
   }
 
   private renderHintsBtn() {
@@ -222,6 +252,13 @@ export class Trainer {
       this.host.render();
       return;
     }
+    if (this.offScript && !this.routineShown && this.mode === 'frenzy') {
+      // No four-questions card in Frenzy: just play a move, Stockfish grades it.
+      this.routineShown = true;
+      this.candidates = goodMoves(this.host.game.fen()).catch(() => ({ moves: [] }));
+      this.host.render();
+      return;
+    }
     if (this.offScript && !this.routineShown) {
       this.showRoutine();
       this.host.render();
@@ -246,7 +283,7 @@ export class Trainer {
     if (node?.mine) {
       this.asked.add(key);
       if (played.san === node.mine.san) {
-        srs.pass(this.rep.id, key);
+        if (this.mode !== 'frenzy') srs.pass(this.rep.id, key);
         this.host.setShapes([]);
         this.host.game.play(played.san);
         const text = `✓ <b>${played.san}</b>.`;
@@ -255,6 +292,8 @@ export class Trainer {
         else this.say(text, 'good', node.mine.note);
         this.prompt = null;
         this.afterYourMove();
+      } else if (this.mode === 'frenzy') {
+        this.frenzyWrong(played.san, node.mine.san, node.mine.note);
       } else {
         this.missed.add(key);
         srs.fail(this.rep.id, key);
@@ -286,16 +325,21 @@ export class Trainer {
   }
 
   private afterYourMove() {
+    if (this.ending) return;
     this.host.render();
     if (this.offScript && !this.node()?.replies) return this.finish();
-    setTimeout(() => this.next(), REPLY_DELAY);
+    const run = this.run;
+    setTimeout(() => run === this.run && this.next(), REPLY_DELAY);
   }
 
   private async gradeOffScript(played: Move, rule: string | null) {
     const cands = await this.candidates;
     const bestScore = cands?.best?.score;
     const after = await analyse(this.host.game.fen(), { depth: 12 });
-    if (bestScore === undefined || !after[0]) return;
+    if (bestScore === undefined || !after[0]) {
+      if (this.mode === 'frenzy') this.say(`<b>${played.san}</b>: could not grade this one (Stockfish did not load).`, 'info');
+      return;
+    }
     const loss = bestScore - -after[0].score;
     let g = grade(loss);
     // A move can be fine for Stockfish and still break a basic rule. Say so.
@@ -304,7 +348,83 @@ export class Trainer {
     const tip = better.length ? `Better was <b>${better[0].san}</b>: ${better[0].why.toLowerCase()}` : undefined;
     const label =
       rule && g.label === 'Playable, but' ? `Playable, but: ${rule.toLowerCase()}` : `${g.label}.${rule ? ` ${rule}` : ''}`;
+    if (this.mode === 'frenzy') {
+      const ok = g.tone === 'good' || g.tone === 'ok';
+      if (!ok) this.markMissed();
+      const where = ok ? '' : ` ${this.gameName()}`;
+      this.say(`<b>${played.san}</b>: ${label}${where}`, g.tone, ok ? undefined : tip);
+      return;
+    }
     this.say(`<b>${played.san}</b>: ${label}`, g.tone, g.tone === 'good' ? undefined : tip);
+  }
+
+  // ---------- frenzy ----------
+
+  /** The opening's name from the moves so far, or the repertoire's name before any is known. */
+  private openingName(): string {
+    return nameFor(this.host.game.line.map((p) => p.fen))?.name ?? this.rep.name;
+  }
+
+  /** "This is the Italian Game: Two Knights Defense." */
+  private gameName(): string {
+    return `This is the <b>${this.openingName()}</b>.`;
+  }
+
+  /** Frenzy: this opening goes on the list of ones you got wrong. */
+  private markMissed() {
+    this.openingFailed = true;
+    const name = this.openingName();
+    this.missedOpenings.set(name, (this.missedOpenings.get(name) ?? 0) + 1);
+  }
+
+  /** Frenzy: a wrong move. Show the right move, name the opening, then go to the next opening. */
+  private frenzyWrong(playedSan: string, rightSan: string, note?: string) {
+    this.markMissed();
+    const right = this.host.game.chess().move(rightSan);
+    this.host.setShapes([{ orig: right.from, dest: right.to, brush: 'blue' }]);
+    this.say(`✗ <b>${playedSan}</b>. ${this.gameName()} Your plan plays <b>${rightSan}</b>.`, 'bad', note);
+    this.host.render(); // puts the piece back
+    this.frenzyNext();
+  }
+
+  /** The list of openings you got wrong this session, under the counts. */
+  private renderMissed() {
+    const el = this.headEl.closest('.train-head')!.parentElement!.querySelector<HTMLElement>('.frenzy-missed')!;
+    el.hidden = this.mode !== 'frenzy' || !this.missedOpenings.size;
+    el.innerHTML = this.missedReport();
+  }
+
+  /** HTML list of the openings you got wrong, or '' if none. Used here and after you exit. */
+  missedReport(): string {
+    if (!this.missedOpenings.size) return '';
+    const items = [...this.missedOpenings]
+      .map(([name, n]) => `<li>${name}${n > 1 ? ` <span class="muted">×${n}</span>` : ''}</li>`)
+      .join('');
+    return `<b>Openings you got wrong</b><ul>${items}</ul>`;
+  }
+
+  /** "5 right · 2 wrong · 7 openings" */
+  frenzyScore(): string {
+    const f = this.frenzy;
+    return `<span class="fc-good">${f.right} right</span> · <span class="fc-bad">${f.wrong} wrong</span> · ${f.done} ${f.done === 1 ? 'opening' : 'openings'}`;
+  }
+
+  /** A big tick or cross over the board for a moment. */
+  private verdict(ok: boolean) {
+    const wrap = document.querySelector<HTMLElement>('.board-wrap');
+    if (!wrap) return;
+    wrap.querySelector('.verdict')?.remove();
+    const el = document.createElement('div');
+    el.className = `verdict verdict-${ok ? 'good' : 'bad'}`;
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', ok ? 'Right' : 'Wrong');
+    // Flat marks drawn in SVG, so they look the same on every device (not the system's emoji).
+    el.innerHTML = ok
+      ? '<svg viewBox="0 0 100 100"><rect width="100" height="100" rx="18" fill="#2fa84f"/><path d="M24 52 L42 70 L77 32" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+      : '<svg viewBox="0 0 100 100"><path d="M18 18 L82 82 M82 18 L18 82" stroke="#e5383b" stroke-width="20" stroke-linecap="round"/></svg>';
+    wrap.append(el);
+    setTimeout(() => el.classList.add('fade'), VERDICT_SHOW);
+    setTimeout(() => el.remove(), VERDICT_SHOW + 400);
   }
 
   // ---------- their move ----------
@@ -340,7 +460,9 @@ export class Trainer {
             this.offScript = true;
             this.routineShown = false;
             this.say(
-              `They played <b>${san}</b>, not in your plan. Use the four questions.`,
+              this.mode === 'frenzy'
+                ? `They played <b>${san}</b>, not in your plan. Find a good move.`
+                : `They played <b>${san}</b>, not in your plan. Use the four questions.`,
               'them',
             );
           } else {
@@ -434,6 +556,7 @@ export class Trainer {
   // ---------- end of a drill ----------
 
   private finish(note?: string) {
+    if (this.mode === 'frenzy') return this.frenzyNext();
     this.finished = true;
     this.busy = false;
     this.prompt = null;
@@ -441,29 +564,52 @@ export class Trainer {
     this.routineEl.hidden = true;
     const total = this.asked.size;
     const right = total - this.missed.size;
-    const learn = this.mode === 'learn';
-    const lastLine = learn && this.lineIndex === this.lines.length - 1;
-    const title = note ?? (this.offScript ? 'Off-script practice done' : learn ? 'Lesson done' : 'Drill done');
+    const lastLine = this.lineIndex === this.lines.length - 1;
+    const title = note ?? (this.offScript ? 'Off-script practice done' : 'Lesson done');
     const score = total ? `You got ${right} of ${total} ${total === 1 ? 'move' : 'moves'} right first time.` : '';
-    const lessonId = learn ? lessonsOf(this.rep)[this.lineIndex].id : SURPRISE;
+    const lessonId = lessonsOf(this.rep)[this.lineIndex].id;
     record(this.rep.id, lessonId, right, total);
     const t = tally(this.rep.id, lessonId);
     const overall = t && t.runs > 1 ? ` Overall: ${rate(t)}% over ${t.runs} tries.` : '';
     this.endEl.hidden = false;
     this.endEl.innerHTML = `
       <h4>${title}</h4>
-      <p>${score}${overall}${learn && lastLine ? ' That was the last lesson. Next starts again from 1.' : ''}</p>
+      <p>${score}${overall}${lastLine ? ' That was the last lesson. Next starts again from 1.' : ''}</p>
       <div class="row tight">
-        <button class="primary" data-end="next">${learn ? 'Next lesson' : 'Next drill'}</button>
-        <button data-end="again">${learn ? 'Try again' : 'Back to openings'}</button>
+        <button class="primary" data-end="next">Next lesson</button>
+        <button data-end="again">Try again</button>
       </div>`;
     this.endEl.querySelector<HTMLElement>('[data-end=next]')!.onclick = () => {
-      if (learn) this.setLine(this.lineIndex + 1);
+      this.setLine(this.lineIndex + 1);
       this.start();
     };
-    this.endEl.querySelector<HTMLElement>('[data-end=again]')!.onclick = () => (learn ? this.start() : this.stop());
+    this.endEl.querySelector<HTMLElement>('[data-end=again]')!.onclick = () => this.start();
     this.scrollIntoView(this.endEl);
     this.host.render();
+  }
+
+  /** Frenzy: the opening is over. Tick or cross, count it, then start the next one by itself. */
+  private frenzyNext() {
+    if (this.ending) return;
+    this.ending = true;
+    this.busy = true; // board locked during the gap
+    this.prompt = null;
+    const ok = !this.openingFailed;
+    this.frenzy[ok ? 'right' : 'wrong']++;
+    this.frenzy.done++;
+    if (ok) this.say(`✓ All right: <b>${this.openingName()}</b>.`, 'good');
+    this.renderHead();
+    this.verdict(ok);
+    this.host.render();
+    const run = this.run;
+    setTimeout(
+      () => {
+        if (run !== this.run) return;
+        this.host.setShapes([]);
+        this.start();
+      },
+      ok ? FRENZY_RIGHT_PAUSE : FRENZY_WRONG_PAUSE,
+    );
   }
 
   private setLine(i: number) {
