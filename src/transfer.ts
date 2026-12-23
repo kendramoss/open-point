@@ -12,6 +12,7 @@ import * as store from './store.ts';
 import { repertoires } from './repertoire.ts';
 import { WAIT } from './srs.ts';
 import type { Tally } from './lessons.ts';
+import type { Miss } from './misses.ts';
 
 const EPOCH = Date.UTC(2026, 0, 1);
 const MINUTE = 60_000;
@@ -45,6 +46,7 @@ interface Payload {
   l: Record<string, [index: number, minute: number]>; // which Learn line you are on
   s: Record<string, string>; // practised positions, packed, base64url
   c?: Record<string, [runs: number, right: number, asked: number, lastRight: number, lastAsked: number, minute: number]>; // lesson scores, by rep|lesson|device
+  m?: Record<string, [n: number, streak: number, path: string, right: string, minute: number] | [minute: number]>; // openings to practise, by rep|position; only a time = cleared
 }
 
 export interface Summary {
@@ -63,6 +65,10 @@ export async function makeLink(): Promise<Summary> {
     if (kind === 'stat' && e.v) {
       const t = e.v as Tally;
       (payload.c ??= {})[key.slice(5)] = [t.runs, t.right, t.asked, t.lastRight, t.lastAsked, toMin(e.t)];
+    }
+    if (kind === 'miss') {
+      const x = e.v as Miss | null;
+      (payload.m ??= {})[key.slice(5)] = x ? [x.n, x.streak, x.path.join(' '), x.right, toMin(e.t)] : [toMin(e.t)];
     }
     if (kind === 'srs' && pos) {
       const box = (e.v as { box: number } | null)?.box ?? REMOVED;
@@ -103,6 +109,11 @@ export async function receive(pasted?: string): Promise<{ changed: number; theyL
     for (const [rep, [index, m]] of Object.entries(p.l)) remote[`learn|${rep}`] = { v: index, t: fromMin(m) };
     for (const [id, [runs, right, asked, lastRight, lastAsked, m]] of Object.entries(p.c ?? {}))
       remote[`stat|${id}`] = { v: { runs, right, asked, lastRight, lastAsked } satisfies Tally, t: fromMin(m) };
+    for (const [id, x] of Object.entries(p.m ?? {}))
+      remote[`miss|${id}`] =
+        x.length === 1
+          ? { v: null, t: fromMin(x[0]) }
+          : { v: { n: x[0], streak: x[1], path: x[2].split(' '), right: x[3] } satisfies Miss, t: fromMin(x[4]) };
 
     for (const r of repertoires()) {
       const bytes = p.s[r.id] ? unb64(p.s[r.id]) : null;
@@ -124,11 +135,11 @@ export async function receive(pasted?: string): Promise<{ changed: number; theyL
     const changed = store.entries().filter(([k, e]) => before.get(k) !== e).length;
     // What this device has that the link didn't: the other device needs a link back.
     // Compared by the minute, the precision a link carries.
-    const sendable = (k: string) => /^(learn|srs|stat)\|/.test(k);
+    const sendable = (k: string) => /^(learn|srs|stat|miss)\|/.test(k);
     const theyLack = store
       .entries()
       .filter(([k, e]) => sendable(k) && (!remote[k] || toMin(e.t) > toMin(remote[k].t)))
-      .filter(([k, e]) => !(k.startsWith('srs|') && e.v === null && !remote[k])).length; // a removal they never had
+      .filter(([k, e]) => !(/^(srs|miss)\|/.test(k) && e.v === null && !remote[k])).length; // a removal they never had
     return { changed, theyLack };
   } catch {
     return { error: 'This sync link is broken or cut short. Copy the whole link and try again.' };

@@ -15,6 +15,7 @@ import { Trainer, type Mode } from './trainer.ts';
 import * as srs from './srs.ts';
 import { warmUp } from './engine.ts';
 import * as store from './store.ts';
+import * as misses from './misses.ts';
 import { SyncUI } from './sync-ui.ts';
 import * as cloud from './cloud.ts';
 import { ReviewUI } from './review-ui.ts';
@@ -398,7 +399,7 @@ document.addEventListener('keydown', (e) => {
 // ---------- trainer ----------
 
 let trainMode: Mode = 'learn';
-// The last frenzy's result, shown above the cards after you exit. Not saved anywhere.
+// The last frenzy's result, shown above the cards after you exit. Not saved (the openings to practise are).
 let lastFrenzy = '';
 
 function renderTrainPicker() {
@@ -418,12 +419,13 @@ function renderTrainPicker() {
         </button>`;
     })
     .join('');
+  const summary = lastFrenzy || (trainMode === 'frenzy' ? misses.savedReport() : '');
   root.innerHTML = `
     <div class="segmented" role="radiogroup" aria-label="Mode">
       <button role="radio" data-mode="learn" aria-checked="${trainMode === 'learn'}">Learn</button>
       <button role="radio" data-mode="frenzy" aria-checked="${trainMode === 'frenzy'}">Frenzy</button>
     </div>
-    ${lastFrenzy ? `<div class="frenzy-summary">${lastFrenzy}</div>` : ''}
+    ${summary ? `<div class="frenzy-summary">${summary}</div>` : ''}
     ${cards}`;
   for (const b of root.querySelectorAll<HTMLElement>('[data-mode]'))
     b.onclick = () => {
@@ -504,5 +506,6 @@ syncUI.receive(); // if the page was opened from a sync link
 cloud.startAuto();
 loadOpenings().then(() => {
   render();
+  if (!trainer) renderTrainPicker(); // the practice list needs the opening names
   if (!$('#tab-progress').hidden) renderProgress();
 });

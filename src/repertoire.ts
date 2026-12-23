@@ -69,6 +69,9 @@ const ITALIAN: Source = {
     'e4 e5 Nf3 Nc6 Bc4 a6[5]{A slow move. It does not develop a piece.} c3{Carry on with your plan: c3, then d4.}',
     'e4 e5 Nf3 Nc6 Bc4 Be7[5] d4{Take the centre right away.} exd4[60] Nxd4{Take back with the knight.}',
     'e4 e5 Nf3 Nc6 Bc4 Qf6[3]{Queen out early.} Nc3{Develop. Your knight can jump to d5 and hit the queen and c7.}',
+    // Rousseau Gambit
+    'e4 e5 Nf3 Nc6 Bc4 f5[3]{Rousseau Gambit: they push a pawn next to their king and attack e4.} d3{Protect e4. Calm and strong: their king is now weak.} fxe4[50]{They take your e4 pawn.} dxe4{Take back. The centre is yours.} Nf6[50]{Their knight comes out and attacks e4.} O-O{Castle. Your king is safe and theirs is not.}',
+    'e4 e5 Nf3 Nc6 Bc4 f5 d3 Nf6[40]{Their knight comes out and attacks e4 again.} O-O{Castle. Your e4 pawn is protected.}',
     // Second-move alternatives
     'e4 e5 Nf3 d6[10]{Philidor: solid but passive.} d4{Hit the centre now.} exd4[55] Nxd4{Take back with the knight.} Nf6[55] Nc3{Develop and protect e4.}',
     'e4 e5 Nf3 d6 d4 Nf6[25] Nc3{Develop and protect e4.}',
@@ -78,6 +81,10 @@ const ITALIAN: Source = {
     'e4 e5 Nf3 Qf6[3]{Queen out early.} Nc3{Develop. Your knight can jump to d5 and hit the queen.}',
     'e4 e5 Nf3 Bc5[5]{Bishop out before the knight.} c3{Get ready for d4: it will hit the bishop.}',
     'e4 e5 Nf3 f6[3]{This weakens their king.} Nxe5{Take the pawn! If fxe5, then Qh5+ is very strong.}',
+    'e4 e5 Nf3 f5[3]{Latvian Gambit: they attack e4 but leave e5 without a defender.} Nxe5{Take the free pawn.} Qf6[50]{Their queen attacks your knight.} d4{Protect the knight and take the centre.} d6[70]{They chase your knight.} Nc4{Step back to a safe square. You are still better.}',
+    'e4 e5 Nf3 d5[4]{Elephant Gambit: they attack e4 but leave e5 without a defender.} exd5{Take the pawn.} e4[45]{They push the pawn and attack your knight.} Qe2{Pin the e4 pawn. It cannot take your knight, because your queen would then attack their king.} Nf6[60]{They protect e4.} d3{Attack the e4 pawn again.}',
+    'e4 e5 Nf3 d5 exd5 Qxd5[40]{Their queen comes out early.} Nc3{Develop and attack the queen. They must move it again.}',
+    'e4 e5 Nf3 d5 exd5 Bd6[15]{They protect e5 with the bishop.} d4{Take the centre. You are a pawn ahead.}',
     // First-move alternatives
     'e4 d5[8]{Scandinavian: they attack your e4 pawn right away.} exd5{Take the pawn.} Qxd5[75]{Their queen comes out early.} Nc3{Develop and attack the queen. They must move it again.} Qa5[45] d4{Take the centre.} Nf6[60] Nf3{Develop.}',
     'e4 d5 exd5 Qxd5 Nc3 Qd8[20] d4{Take the centre.} Nf6[60] Nf3{Develop.}',

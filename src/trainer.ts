@@ -7,14 +7,16 @@
 //              time in four plays a move your tree does not cover (Stockfish grades your
 //              answer). Each opening ends with a green tick or a red cross on the board.
 //              A wrong move ends that opening: it shows the right move, names the opening
-//              and adds it to a list of openings you got wrong. Only this session's counts
-//              are kept: nothing is saved.
+//              and adds it to a list of openings you got wrong (saved, see misses.ts).
+//              A good move that is just not your plan is not counted as wrong.
+//              The right/wrong counts are for this session only.
 
 import { Chess, type Move } from 'chess.js';
 import { Game, positionKey } from './game.ts';
 import { linesOf, type LearnLine, type Repertoire, type Reply } from './repertoire.ts';
 import * as srs from './srs.ts';
 import * as store from './store.ts';
+import * as misses from './misses.ts';
 import { lessonsOf, record, tally, rate } from './lessons.ts';
 import { loadOpenings, nameFor } from './openings.ts';
 import { analyse } from './engine.ts';
@@ -50,6 +52,8 @@ interface Msg {
 
 const OFF_SCRIPT_CHANCE = 0.25;
 const REPLY_DELAY = 550;
+const MISSED_BOOST = 4; // replies leading to an opening you got wrong come up this much more
+const GOOD_LOSS = 90; // a move this close to the best (centipawns) is still a good move
 const FEED_VISIBLE = 3; // newest messages shown; older ones fold away
 const FRENZY_WRONG_PAUSE = 2600; // time to read the right move and the opening name
 const FRENZY_RIGHT_PAUSE = 1200; // gap after an opening you got right
@@ -77,9 +81,11 @@ export class Trainer {
   private asked = new Set<string>();
   private missed = new Set<string>();
 
-  // Frenzy: counts for this session only, never saved
+  // Frenzy: counts for this session only (the misses themselves are saved in misses.ts)
   private frenzy = { right: 0, wrong: 0, done: 0 };
   private missedOpenings = new Map<string, number>(); // opening name -> times got wrong
+  private missedNow = new Map<string, { path: string[]; right: string }>(); // by position, for the pattern line
+  private toldPlan = new Set<string>(); // positions in this opening where you were shown the plan's move
   private openingFailed = false; // a wrong move in the opening being played
   private ending = false; // tick/cross showing, next opening coming
   private run = 0; // bumps on every start/stop, so timers from an old drill do nothing
@@ -172,6 +178,7 @@ export class Trainer {
     this.routineShown = false;
     this.asked.clear();
     this.missed.clear();
+    this.toldPlan.clear();
     // Frenzy keeps the feed between openings, so the last result stays readable.
     if (!(this.mode === 'frenzy' && this.frenzy.done)) this.messages = [];
     this.showAll = false;
@@ -286,14 +293,14 @@ export class Trainer {
         if (this.mode !== 'frenzy') srs.pass(this.rep.id, key);
         this.host.setShapes([]);
         this.host.game.play(played.san);
-        const text = `✓ <b>${played.san}</b>.`;
+        const text = `✓ <b>${played.san}</b>.${this.creditRight(key)}`;
         // In Learn mode the "Play X" line turns into the tick instead of adding a new one.
         if (this.prompt !== null) this.update(this.prompt, text, 'good', node.mine.note);
         else this.say(text, 'good', node.mine.note);
         this.prompt = null;
         this.afterYourMove();
       } else if (this.mode === 'frenzy') {
-        this.frenzyWrong(played.san, node.mine.san, node.mine.note);
+        void this.gradeNotPlan(played, node.mine.san, node.mine.note);
       } else {
         this.missed.add(key);
         srs.fail(this.rep.id, key);
@@ -350,8 +357,10 @@ export class Trainer {
       rule && g.label === 'Playable, but' ? `Playable, but: ${rule.toLowerCase()}` : `${g.label}.${rule ? ` ${rule}` : ''}`;
     if (this.mode === 'frenzy') {
       const ok = g.tone === 'good' || g.tone === 'ok';
-      if (!ok) this.markMissed();
-      const where = ok ? '' : ` ${this.gameName()}`;
+      const line = this.host.game.line.slice(0, -1); // up to the position you had to answer
+      const key = positionKey(line[line.length - 1].fen);
+      if (!ok) this.markMissed(key, line, better[0]?.san);
+      const where = ok ? this.creditRight(key) : ` ${this.gameName(line)}`;
       this.say(`<b>${played.san}</b>: ${label}${where}`, g.tone, ok ? undefined : tip);
       return;
     }
@@ -361,28 +370,83 @@ export class Trainer {
   // ---------- frenzy ----------
 
   /** The opening's name from the moves so far, or the repertoire's name before any is known. */
-  private openingName(): string {
-    return nameFor(this.host.game.line.map((p) => p.fen))?.name ?? this.rep.name;
+  private openingName(line = this.host.game.line): string {
+    return nameFor(line.map((p) => p.fen))?.name ?? this.rep.name;
   }
 
   /** "This is the Italian Game: Two Knights Defense." */
-  private gameName(): string {
-    return `This is the <b>${this.openingName()}</b>.`;
+  private gameName(line = this.host.game.line): string {
+    return `This is the <b>${this.openingName(line)}</b>.`;
   }
 
   /** Frenzy: this opening goes on the list of ones you got wrong. */
-  private markMissed() {
+  private markMissed(key: string, line: Game['line'], right?: string) {
     this.openingFailed = true;
-    const name = this.openingName();
+    const name = this.openingName(line);
     this.missedOpenings.set(name, (this.missedOpenings.get(name) ?? 0) + 1);
+    if (!right) return;
+    const path = line.map((p) => p.san);
+    this.missedNow.set(key, { path, right });
+    misses.add(this.rep.id, key, path, right);
+  }
+
+  /** Frenzy: you got a position right without being shown the move. Says so if that clears it from your list. */
+  private creditRight(key: string): string {
+    if (this.mode !== 'frenzy' || this.toldPlan.has(key)) return '';
+    return misses.gotRight(this.rep.id, key) ? ' Fixed: this one is off your list.' : '';
+  }
+
+  /**
+   * Frenzy: you left your plan. Stockfish decides if it was a good move anyway.
+   * Good: not counted, you see the plan's move and play it. Otherwise it is wrong.
+   */
+  private async gradeNotPlan(played: Move, planSan: string, note?: string) {
+    const run = this.run;
+    const before = this.host.game.fen();
+    const line = this.host.game.line;
+    const rule = ruleBroken(new Chess(before), played, line.length >= 2 ? line[line.length - 2].to : undefined);
+    this.busy = true;
+    const verdict = rule ? { good: false, text: rule } : await this.compare(before, played.san, planSan);
+    if (run !== this.run) return;
+    this.busy = false;
+    if (!verdict.good) return this.frenzyWrong(played.san, planSan, note, verdict.text);
+    this.toldPlan.add(this.key());
+    const plan = new Chess(before).move(planSan);
+    this.host.setShapes([{ orig: plan.from, dest: plan.to, brush: 'blue' }]);
+    this.say(`<b>${played.san}</b> is a good move, but not your plan. Play <b>${planSan}</b>.`, 'ok', note);
+    this.host.render(); // puts the piece back
+  }
+
+  /** Is this move about as good as the best one, or at least as good as the plan's? */
+  private async compare(fen: string, san: string, planSan: string): Promise<{ good: boolean; text: string }> {
+    const after = (s: string) => {
+      const c = new Chess(fen);
+      c.move(s);
+      return c;
+    };
+    if (after(san).isCheckmate()) return { good: true, text: '' };
+    try {
+      const [best, mine, plan] = await Promise.all([
+        analyse(fen, { depth: 12 }),
+        analyse(after(san).fen(), { depth: 12 }),
+        analyse(after(planSan).fen(), { depth: 12 }),
+      ]);
+      if (!best[0] || !mine[0] || !plan[0]) return { good: false, text: '' };
+      const score = -mine[0].score;
+      const planScore = -plan[0].score;
+      const loss = Math.max(best[0].score, planScore) - score;
+      return { good: loss <= GOOD_LOSS || score >= planScore, text: `${grade(loss).label}.` };
+    } catch {
+      return { good: false, text: '' }; // no Stockfish: only the plan's move counts
+    }
   }
 
   /** Frenzy: a wrong move. Show the right move, name the opening, then go to the next opening. */
-  private frenzyWrong(playedSan: string, rightSan: string, note?: string) {
-    this.markMissed();
+  private frenzyWrong(playedSan: string, rightSan: string, note?: string, reason = '') {
+    this.markMissed(this.key(), this.host.game.line, rightSan);
     const right = this.host.game.chess().move(rightSan);
     this.host.setShapes([{ orig: right.from, dest: right.to, brush: 'blue' }]);
-    this.say(`✗ <b>${playedSan}</b>. ${this.gameName()} Your plan plays <b>${rightSan}</b>.`, 'bad', note);
+    this.say(`✗ <b>${playedSan}</b>. ${reason ? `${reason} ` : ''}${this.gameName()} Your plan plays <b>${rightSan}</b>.`, 'bad', note);
     this.host.render(); // puts the piece back
     this.frenzyNext();
   }
@@ -397,10 +461,7 @@ export class Trainer {
   /** HTML list of the openings you got wrong, or '' if none. Used here and after you exit. */
   missedReport(): string {
     if (!this.missedOpenings.size) return '';
-    const items = [...this.missedOpenings]
-      .map(([name, n]) => `<li>${name}${n > 1 ? ` <span class="muted">×${n}</span>` : ''}</li>`)
-      .join('');
-    return `<b>Openings you got wrong</b><ul>${items}</ul>`;
+    return misses.listHtml('Openings you got wrong', this.missedOpenings, [...this.missedNow.values()]);
   }
 
   /** "5 right · 2 wrong · 7 openings" */
@@ -442,7 +503,7 @@ export class Trainer {
     const choose = async (): Promise<{ san: string; surprise: boolean }> => {
       if (fixed) return { san: fixed, surprise: false };
       if (Math.random() < OFF_SCRIPT_CHANCE) {
-        const s = await this.surpriseMove(replies!);
+        const s = this.missedSurprise(replies!) ?? (await this.surpriseMove(replies!));
         if (s) return { san: s, surprise: true };
       }
       return { san: this.pick(replies!).san, surprise: false };
@@ -475,12 +536,28 @@ export class Trainer {
     });
   }
 
-  /** Weighted random reply. Replies leading to positions due for review count three times. */
+  private played() {
+    return this.host.game.line.map((p) => p.san);
+  }
+
+  /** Half the time: a move outside your plan that you answered badly before. */
+  private missedSurprise(replies: Reply[]): string | null {
+    const known = new Set(replies.map((r) => r.san));
+    const legal = new Set(this.host.game.chess().moves());
+    const again = [...misses.leadsFrom(this.rep.id, this.played())].filter((s) => !known.has(s) && legal.has(s));
+    return again.length && Math.random() < 0.5 ? again[Math.floor(Math.random() * again.length)] : null;
+  }
+
+  /**
+   * Weighted random reply. Replies leading to positions due for review count three times,
+   * and replies leading to an opening you got wrong count more still.
+   */
   private pick(replies: Reply[]): Reply {
+    const missed = misses.leadsFrom(this.rep.id, this.played());
     const weights = replies.map((r) => {
       const c = this.host.game.chess();
       c.move(r.san);
-      return r.weight * (srs.isDue(this.rep.id, positionKey(c.fen())) ? 3 : 1);
+      return r.weight * (srs.isDue(this.rep.id, positionKey(c.fen())) ? 3 : 1) * (missed.has(r.san) ? MISSED_BOOST : 1);
     });
     let roll = Math.random() * weights.reduce((a, b) => a + b, 0);
     for (let i = 0; i < replies.length; i++) if ((roll -= weights[i]) <= 0) return replies[i];
